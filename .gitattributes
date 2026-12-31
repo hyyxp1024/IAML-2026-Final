@@ -1,0 +1,16 @@
+# 统一文本换行符，避免 Windows 编辑的脚本在 Linux GPU 服务器上因 CRLF 报错
+* text=auto
+*.py text eol=lf
+*.sh text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+
+# 报告与图表等二进制文件
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.svg text eol=lf

@@ -1,0 +1,98 @@
+# ==========================================
+# 本地考试原始资料（录音与试题，避免上传公开仓库）
+# ==========================================
+*.wav
+*.mp3
+*.m4a
+*.mp4
+图像分析与机器学习_期末考试试题.pdf
+
+# ==========================================
+# 大型数据集与缓存（作业要求：禁止上传原始大型数据集）
+# ==========================================
+data/
+datasets/
+raw_data/
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.7z
+*.rar
+*.gz
+*.bz2
+*.xz
+*.h5
+*.hdf5
+*.lmdb
+*.parquet
+*.tfrecord
+
+# ==========================================
+# 模型权重与检查点（作业要求：禁止上传模型权重文件）
+# ==========================================
+weights/
+checkpoints/
+pretrained/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.onnx
+*.engine
+*.trt
+*.pb
+*.tflite
+*.weights
+*.pkl
+*.joblib
+
+# ==========================================
+# 训练日志、中间产物与临时缓存
+# ==========================================
+logs/
+runs/
+wandb/
+mlruns/
+lightning_logs/
+outputs/
+tmp/
+temp/
+*.tfevents*
+*.log
+
+# ==========================================
+# Python / Conda / Jupyter
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.conda/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# ==========================================
+# IDE / 操作系统 / 密钥配置
+# ==========================================
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+.env
+.env.local
+*.key
+*.pem
