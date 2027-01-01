@@ -45,6 +45,40 @@ def _is_image_file(path: Path) -> bool:
     return path.is_file() and path.suffix.lower() in IMAGE_EXTS
 
 
+def audit_imagenet_pretrain_overlap(
+    train_samples: list[tuple[str, int]],
+    val_samples: list[tuple[str, int]],
+    subset_samples: list[tuple[str, int]] | None = None,
+) -> dict[str, Any]:
+    """Audit overlap between Imagenette splits and ImageNet-1k training vs validation filenames.
+
+    Per fastai/imagenette issue #47, Imagenette's val split contains mostly n*_*.JPEG images drawn
+    from the ImageNet-1k training set (~96.6%), with only 134 ILSVRC2012_val_* images in val
+    and 366 ILSVRC2012_val_* images in train (500 total across the 10 classes).
+    """
+    def _count(samples: list[tuple[str, int]]) -> dict[str, Any]:
+        total = len(samples)
+        ilsvrc_val = sum(1 for p, _ in samples if Path(p).name.startswith("ILSVRC2012_val_"))
+        in1k_train = sum(1 for p, _ in samples if Path(p).name.startswith("n"))
+        other = total - ilsvrc_val - in1k_train
+        return {
+            "total": total,
+            "ilsvrc2012_val_unseen": ilsvrc_val,
+            "in1k_train_overlap": in1k_train,
+            "other": other,
+            "in1k_train_overlap_pct": round(100.0 * in1k_train / max(1, total), 2),
+        }
+
+    out: dict[str, Any] = {
+        "note": "Imagenette official val overlaps ~96.6% with ImageNet-1k train (fastai/imagenette#47).",
+        "train_full": _count(train_samples),
+        "val": _count(val_samples),
+    }
+    if subset_samples is not None:
+        out["train_subset"] = _count(subset_samples)
+    return out
+
+
 def _scan_split_folder(dataset_dir: Path, split: str) -> tuple[list[tuple[str, int]], list[str]]:
     """Scan train/ or val/ deterministically into (relative_posix_path, class_idx) pairs."""
     split_dir = dataset_dir / split
@@ -167,6 +201,7 @@ def generate_stratified_split(
         "total_train": len(train_samples),
         "subset_train": len(subset_samples),
         "total_val": len(val_samples),
+        "pretrain_overlap_audit": audit_imagenet_pretrain_overlap(train_samples, val_samples, subset_samples),
         "per_class_full": per_class_full,
         "per_class_subset": per_class_subset,
         "subset_samples": [{"rel_path": p, "label": y} for p, y in subset_samples],
@@ -292,6 +327,7 @@ def load_imagenette_datasets(
         "class_names": train_ds.class_names,
         "num_train": len(train_ds),
         "num_val": len(val_ds),
+        "pretrain_overlap_audit": audit_imagenet_pretrain_overlap(full_train_samples, val_samples, train_samples),
     }
     return train_ds, train_clean_ds, val_ds, meta
 

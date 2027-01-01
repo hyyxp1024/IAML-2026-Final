@@ -20,7 +20,7 @@ from pycocotools.cocoeval import COCOeval
 from transformers import DetrConfig, DetrForObjectDetection
 from ultralytics import YOLO
 
-from shared.io_utils import load_json, save_json
+from shared.io_utils import load_json, rel_path_str, save_json
 from shared.seed import get_system_info, set_seed
 from task3_object_detection.src.data import VOC_CLASSES
 from task3_object_detection.src.train_faster_rcnn import build_faster_rcnn
@@ -32,13 +32,26 @@ DEFAULT_CKPT_ROOT = PROJECT_ROOT / "outputs" / "task3" / "checkpoints"
 DEFAULT_RESULTS_DIR = PROJECT_ROOT / "task3_object_detection" / "results"
 
 
-def evaluate_coco_predictions(gt_json: Path, pred_json: Path, img_ids: list[int] | None = None) -> dict[str, Any]:
-    """Run official pycocotools COCOeval returning mAP@0.5, mAP@0.5:0.95, AP_S/M/L, and per-class AP."""
-    preds = load_json(pred_json)
+def evaluate_coco_preds_list(
+    gt_json: Path, preds: list[dict[str, Any]], img_ids: list[int] | None = None
+) -> dict[str, Any]:
+    """Run official pycocotools COCOeval on an in-memory prediction list."""
     with contextlib.redirect_stdout(io.StringIO()):
         coco_gt = COCO(str(gt_json))
         if not preds:
-            return {"mAP_50_95": 0.0, "mAP_50": 0.0, "mAP_75": 0.0, "AP_S": 0.0, "AP_M": 0.0, "AP_L": 0.0, "per_class": []}
+            return {
+                "num_predictions": 0,
+                "mAP_50_95": 0.0,
+                "mAP_50": 0.0,
+                "mAP_75": 0.0,
+                "AP_S": 0.0,
+                "AP_M": 0.0,
+                "AP_L": 0.0,
+                "AR_1": 0.0,
+                "AR_10": 0.0,
+                "AR_100": 0.0,
+                "per_class": [],
+            }
         coco_dt = coco_gt.loadRes(preds)
         ev = COCOeval(coco_gt, coco_dt, iouType="bbox")
         if img_ids is not None:
@@ -48,7 +61,6 @@ def evaluate_coco_predictions(gt_json: Path, pred_json: Path, img_ids: list[int]
         ev.summarize()
 
     stats = ev.stats.tolist()
-    # Extract per-class AP@0.5:0.95 and AP@0.5 from precision tensor: [T, R, K, A, M]
     precisions = ev.eval["precision"]  # (10 IoU, 101 Rec, K classes, 4 areas, 3 maxDets)
     per_class: list[dict[str, Any]] = []
     for k, cls_name in enumerate(VOC_CLASSES):
@@ -78,6 +90,12 @@ def evaluate_coco_predictions(gt_json: Path, pred_json: Path, img_ids: list[int]
         "AR_100": round(100.0 * stats[8], 3),
         "per_class": per_class,
     }
+
+
+def evaluate_coco_predictions(gt_json: Path, pred_json: Path, img_ids: list[int] | None = None) -> dict[str, Any]:
+    """Run official pycocotools COCOeval from a saved COCO-format prediction JSON."""
+    preds = load_json(pred_json)
+    return evaluate_coco_preds_list(gt_json, preds, img_ids=img_ids)
 
 
 def _clear_cuda(device: torch.device) -> None:
@@ -126,14 +144,22 @@ def _time_detector(run_fn: Any, device: torch.device, warmup: int, iters: int) -
 
 
 def _safe_fvcore_macs_g(module: torch.nn.Module, dummy_input: Any) -> float | None:
+    saved_fused: list[tuple[torch.nn.Module, bool]] = []
     try:
         module_cpu = module.to("cpu").eval()
+        for mod in module_cpu.modules():
+            if hasattr(mod, "fused_attn"):
+                saved_fused.append((mod, bool(mod.fused_attn)))
+                mod.fused_attn = False
         fa = FlopCountAnalysis(module_cpu, dummy_input)
         fa.unsupported_ops_warnings(False)
         fa.uncalled_modules_warnings(False)
         return round(float(fa.total()) / 1e9, 3)
     except Exception:
         return None
+    finally:
+        for mod, old_val in saved_fused:
+            mod.fused_attn = old_val
 
 
 def benchmark_detectors(
@@ -142,31 +168,59 @@ def benchmark_detectors(
     seed: int = 42,
     fast: bool = False,
 ) -> dict[str, Any]:
-    """Measure Params, MACs/FLOPs, end-to-end BS=1 FPS, and peak VRAM at 640x640."""
+    """Measure Params, MACs/FLOPs, end-to-end BS=1 FPS (with post-processing/NMS), and VRAM.
+
+    Reports BOTH:
+      - Primary end-to-end metrics at each detector's actual evaluation resolution & full post-processing
+        (Faster R-CNN: 800x800 + RPN/RoI/NMS; YOLOv8s: 640x640 + NMS; DETR: 600x800 + box decode).
+      - Uniform 640x640 benchmark (`uniform_640`) with Faster R-CNN transform pinned to 640x640
+        for apples-to-apples resolution comparison.
+    """
     set_seed(seed, deterministic=False)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     warmup = 5 if fast else 20
     iters = 15 if fast else 100
 
-    out: dict[str, Any] = {"system_info": get_system_info(), "img_size": img_size, "detectors": {}}
+    out: dict[str, Any] = {
+        "system_info": get_system_info(),
+        "uniform_img_size": img_size,
+        "timing_protocol": "BS=1 FP32 end-to-end (including NMS / post-processing) at actual eval resolution, plus uniform 640x640 comparison.",
+        "detectors": {},
+    }
 
     # 1. Faster R-CNN (ResNet50-FPN-v2)
     print("[Task3 Benchmark] Profiling Faster R-CNN (ResNet50-FPN-v2) ...")
     frcnn = build_faster_rcnn(num_classes=len(VOC_CLASSES) + 1, pretrained=False)
     frcnn_params = int(sum(p.numel() for p in frcnn.parameters()))
-    frcnn_macs_g = _safe_fvcore_macs_g(frcnn, ([torch.randn(3, img_size, img_size)],))
+    # Default GeneralizedRCNNTransform resizes 640x640 -> 800x800 (matching actual eval resolution)
+    frcnn_eval_macs_g = _safe_fvcore_macs_g(frcnn, ([torch.randn(3, 800, 800)],))
     frcnn = frcnn.to(device).eval()
-    x_list = [torch.randn(3, img_size, img_size, device=device)]
-    frcnn_timing = _time_detector(lambda: frcnn(x_list), device, warmup=warmup, iters=iters)
+    x_frcnn_eval = [torch.randn(3, 800, 800, device=device)]
+    frcnn_eval_timing = _time_detector(lambda: frcnn(x_frcnn_eval), device, warmup=warmup, iters=iters)
+
+    # Also profile with transform strictly pinned to 640x640 for uniform resolution comparison
+    frcnn.transform.min_size = (img_size,)
+    frcnn.transform.max_size = img_size
+    frcnn_640_macs_g = _safe_fvcore_macs_g(frcnn, ([torch.randn(3, img_size, img_size)],))
+    frcnn = frcnn.to(device).eval()
+    x_frcnn_640 = [torch.randn(3, img_size, img_size, device=device)]
+    frcnn_640_timing = _time_detector(lambda: frcnn(x_frcnn_640), device, warmup=warmup, iters=iters)
     out["detectors"]["faster_rcnn"] = {
         "display_name": "Faster R-CNN (ResNet50-FPN-v2)",
+        "eval_resolution": "800x800 (GeneralizedRCNNTransform default)",
+        "includes_postprocess": True,
         "params_total": frcnn_params,
         "params_m": round(frcnn_params / 1e6, 3),
-        "macs_g": frcnn_macs_g,
-        "flops_2x_g": round(2.0 * frcnn_macs_g, 3) if frcnn_macs_g is not None else None,
-        **frcnn_timing,
+        "macs_g": frcnn_eval_macs_g,
+        "flops_2x_g": round(2.0 * frcnn_eval_macs_g, 3) if frcnn_eval_macs_g is not None else None,
+        **frcnn_eval_timing,
+        "uniform_640": {
+            "macs_g": frcnn_640_macs_g,
+            "flops_2x_g": round(2.0 * frcnn_640_macs_g, 3) if frcnn_640_macs_g is not None else None,
+            **frcnn_640_timing,
+        },
     }
-    del frcnn, x_list
+    del frcnn, x_frcnn_eval, x_frcnn_640
     _clear_cuda(device)
 
     # 2. YOLOv8s
@@ -174,20 +228,37 @@ def benchmark_detectors(
     yolo_src = str(yolo_ckpt) if yolo_ckpt.is_file() else "yolov8s.pt"
     print(f"[Task3 Benchmark] Profiling YOLOv8s ({yolo_src}) ...")
     try:
+        from ultralytics.utils.ops import non_max_suppression
+
         yolo = YOLO(yolo_src)
-        yolo_mod = yolo.model
+        yolo_mod = yolo.model.float()
         yolo_params = int(sum(p.numel() for p in yolo_mod.parameters()))
         yolo_macs_g = _safe_fvcore_macs_g(yolo_mod, torch.randn(1, 3, img_size, img_size))
         yolo_mod = yolo_mod.to(device).eval()
         x_yolo = torch.randn(1, 3, img_size, img_size, device=device)
-        yolo_timing = _time_detector(lambda: yolo_mod(x_yolo), device, warmup=warmup, iters=iters)
+
+        def _yolo_e2e() -> Any:
+            raw = yolo_mod(x_yolo)
+            pred_t = raw[0] if isinstance(raw, (tuple, list)) else raw
+            return non_max_suppression(pred_t, conf_thres=0.001, iou_thres=0.65, max_det=300)
+
+        yolo_e2e_timing = _time_detector(_yolo_e2e, device, warmup=warmup, iters=iters)
+        yolo_fwd_timing = _time_detector(lambda: yolo_mod(x_yolo), device, warmup=warmup, iters=iters)
         out["detectors"]["yolov8s"] = {
             "display_name": "YOLOv8s",
+            "eval_resolution": f"{img_size}x{img_size}",
+            "includes_postprocess": True,
             "params_total": yolo_params,
             "params_m": round(yolo_params / 1e6, 3),
             "macs_g": yolo_macs_g,
             "flops_2x_g": round(2.0 * yolo_macs_g, 3) if yolo_macs_g is not None else None,
-            **yolo_timing,
+            **yolo_e2e_timing,
+            "uniform_640": {
+                "macs_g": yolo_macs_g,
+                "flops_2x_g": round(2.0 * yolo_macs_g, 3) if yolo_macs_g is not None else None,
+                **yolo_e2e_timing,
+            },
+            "forward_only_640": yolo_fwd_timing,
         }
         del yolo, yolo_mod, x_yolo
         _clear_cuda(device)
@@ -202,19 +273,39 @@ def benchmark_detectors(
     else:
         detr = DetrForObjectDetection(DetrConfig(num_labels=len(VOC_CLASSES), use_pretrained_backbone=False))
     detr_params = int(sum(p.numel() for p in detr.parameters()))
-    detr_macs_g = _safe_fvcore_macs_g(detr, (torch.randn(1, 3, img_size, img_size),))
+    # Actual eval resolution matches DetrImageProcessor(shortest_edge=600, longest_edge=800)
+    detr_eval_macs_g = _safe_fvcore_macs_g(detr, (torch.randn(1, 3, 600, 800),))
+    detr_640_macs_g = _safe_fvcore_macs_g(detr, (torch.randn(1, 3, img_size, img_size),))
     detr = detr.to(device).eval()
-    x_detr = torch.randn(1, 3, img_size, img_size, device=device)
-    detr_timing = _time_detector(lambda: detr(pixel_values=x_detr), device, warmup=warmup, iters=iters)
+
+    x_detr_eval = torch.randn(1, 3, 600, 800, device=device)
+    x_detr_640 = torch.randn(1, 3, img_size, img_size, device=device)
+
+    def _detr_e2e(x_in: torch.Tensor) -> Any:
+        outputs = detr(pixel_values=x_in)
+        probs = outputs.logits.softmax(dim=-1)[..., :-1]
+        scores, labels = probs.max(dim=-1)
+        boxes = outputs.pred_boxes
+        return boxes, scores, labels
+
+    detr_eval_timing = _time_detector(lambda: _detr_e2e(x_detr_eval), device, warmup=warmup, iters=iters)
+    detr_640_timing = _time_detector(lambda: _detr_e2e(x_detr_640), device, warmup=warmup, iters=iters)
     out["detectors"]["detr"] = {
         "display_name": "DETR (ResNet-50)",
+        "eval_resolution": "600x800 (DetrImageProcessor shortest=600, longest=800)",
+        "includes_postprocess": True,
         "params_total": detr_params,
         "params_m": round(detr_params / 1e6, 3),
-        "macs_g": detr_macs_g,
-        "flops_2x_g": round(2.0 * detr_macs_g, 3) if detr_macs_g is not None else None,
-        **detr_timing,
+        "macs_g": detr_eval_macs_g,
+        "flops_2x_g": round(2.0 * detr_eval_macs_g, 3) if detr_eval_macs_g is not None else None,
+        **detr_eval_timing,
+        "uniform_640": {
+            "macs_g": detr_640_macs_g,
+            "flops_2x_g": round(2.0 * detr_640_macs_g, 3) if detr_640_macs_g is not None else None,
+            **detr_640_timing,
+        },
     }
-    del detr, x_detr
+    del detr, x_detr_eval, x_detr_640
     _clear_cuda(device)
     return out
 
@@ -240,7 +331,7 @@ def run_evaluation(
         "detr": pred_root / "detr_test_coco.json",
     }
 
-    eval_summary: dict[str, Any] = {"gt_json": str(gt_path), "detectors": {}}
+    eval_summary: dict[str, Any] = {"gt_json": rel_path_str(gt_path, PROJECT_ROOT), "detectors": {}}
     for name, p_path in detectors.items():
         if not p_path.is_file():
             print(f"[Task3 Eval] Missing predictions for {name}: {p_path} (skipped)")

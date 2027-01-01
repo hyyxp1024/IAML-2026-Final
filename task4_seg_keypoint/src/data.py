@@ -156,19 +156,48 @@ def _filter_coco_person_split(
     min_visible_kpts: int,
     min_area: float,
     seed: int,
+    exclude_crowd_images: bool = True,
 ) -> list[dict[str, Any]]:
-    """Select images that contain >=1 non-crowd person with BOTH valid mask and >=min_visible_kpts."""
+    """Select images containing >=1 keypoint-eligible person while preserving ALL non-crowd persons for segmentation.
+
+    Separates:
+      - `kp_persons`: non-crowd persons meeting area >= min_area and >= min_visible_kpts (for single-person pose)
+      - `seg_persons`: ALL non-crowd person annotations in the image from instances_*.json (for full-image
+        foreground/background segmentation GT and SAM prompts, avoiding marking other people as background).
+    Optionally excludes images containing `person iscrowd=1` regions (default True) for clean binary masks.
+    """
     inst_data = load_json(inst_json)
     kp_data = load_json(kp_json)
 
-    # Verify person segmentation annotation IDs present in instances_*.json
     valid_inst_mask_ids: set[int] = set()
+    all_seg_persons_by_img: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    crowd_segs_by_img: dict[int, list[Any]] = defaultdict(list)
+
     for a in inst_data["annotations"]:
-        if int(a["category_id"]) == 1 and int(a.get("iscrowd", 0)) == 0 and _has_valid_segmentation(a.get("segmentation")):
-            valid_inst_mask_ids.add(int(a["id"]))
+        if int(a["category_id"]) != 1:
+            continue
+        img_id = int(a["image_id"])
+        seg = a.get("segmentation")
+        if int(a.get("iscrowd", 0)) == 1:
+            if _has_valid_segmentation(seg):
+                crowd_segs_by_img[img_id].append(seg)
+            else:
+                crowd_segs_by_img[img_id].append(None)
+            continue
+        if _has_valid_segmentation(seg):
+            ann_id = int(a["id"])
+            valid_inst_mask_ids.add(ann_id)
+            all_seg_persons_by_img[img_id].append(
+                {
+                    "ann_id": ann_id,
+                    "bbox": [round(float(v), 2) for v in a["bbox"]],
+                    "area": round(float(a.get("area", 0.0)), 2),
+                    "segmentation": seg,
+                }
+            )
 
     img_meta = {int(im["id"]): im for im in kp_data["images"]}
-    anns_by_img: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    kp_persons_by_img: dict[int, list[dict[str, Any]]] = defaultdict(list)
 
     for a in kp_data["annotations"]:
         if int(a["category_id"]) != 1 or int(a.get("iscrowd", 0)) != 0:
@@ -185,7 +214,7 @@ def _filter_coco_person_split(
         vis_cnt = sum(1 for i in range(2, 51, 3) if kps[i] > 0)
         if vis_cnt < min_visible_kpts:
             continue
-        anns_by_img[int(a["image_id"])].append(
+        kp_persons_by_img[int(a["image_id"])].append(
             {
                 "ann_id": int(a["id"]),
                 "bbox": [round(float(v), 2) for v in a["bbox"]],
@@ -196,7 +225,14 @@ def _filter_coco_person_split(
             }
         )
 
-    cand_img_ids = sorted(anns_by_img.keys())
+    cand_img_ids: list[int] = []
+    for img_id in sorted(kp_persons_by_img.keys()):
+        if exclude_crowd_images and img_id in crowd_segs_by_img:
+            continue
+        if not all_seg_persons_by_img.get(img_id):
+            continue
+        cand_img_ids.append(img_id)
+
     rng = np.random.default_rng(seed)
     n_pick = min(target_images, len(cand_img_ids))
     picked_ids = sorted(int(i) for i in rng.choice(cand_img_ids, size=n_pick, replace=False))
@@ -204,6 +240,7 @@ def _filter_coco_person_split(
     records: list[dict[str, Any]] = []
     for img_id in picked_ids:
         im = img_meta[img_id]
+        crowd_segs = [s for s in crowd_segs_by_img.get(img_id, []) if s is not None]
         records.append(
             {
                 "image_id": img_id,
@@ -212,7 +249,9 @@ def _filter_coco_person_split(
                 "coco_url": im.get("coco_url", f"http://images.cocodataset.org/{split_name}/{im['file_name']}"),
                 "width": int(im["width"]),
                 "height": int(im["height"]),
-                "persons": anns_by_img[img_id],
+                "kp_persons": kp_persons_by_img[img_id],
+                "seg_persons": all_seg_persons_by_img[img_id],
+                "crowd_segmentations": crowd_segs,
             }
         )
     return records
@@ -257,9 +296,10 @@ def prepare_coco_person_subset(
     seed: int = 42,
     ann_zip: str | Path | None = None,
     download_images: bool = True,
+    exclude_crowd_images: bool = True,
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """Build deterministic COCO 2017 person subset (2000 train / 500 val) with masks + 17 keypoints."""
+    """Build deterministic COCO 2017 person subset (2000 train / 500 val) with full seg masks + 17 keypoints."""
     data_root_p = ensure_dir(Path(data_root).resolve())
     split_p = Path(split_path).resolve()
 
@@ -275,6 +315,7 @@ def prepare_coco_person_subset(
             min_visible_kpts=min_visible_kpts,
             min_area=min_area,
             seed=seed,
+            exclude_crowd_images=exclude_crowd_images,
         )
         val_recs = _filter_coco_person_split(
             ann_dir / "instances_val2017.json",
@@ -284,6 +325,7 @@ def prepare_coco_person_subset(
             min_visible_kpts=min_visible_kpts,
             min_area=min_area,
             seed=seed + 1,
+            exclude_crowd_images=exclude_crowd_images,
         )
 
         # Anti-leakage guarantee
@@ -296,15 +338,18 @@ def prepare_coco_person_subset(
             "seed": seed,
             "filter_criteria": {
                 "category": "person (id=1)",
-                "iscrowd": 0,
+                "exclude_crowd_person_images": exclude_crowd_images,
                 "require_valid_segmentation_in_instances_json": True,
-                "min_visible_keypoints": min_visible_kpts,
-                "min_person_area_px2": min_area,
+                "kp_min_visible_keypoints": min_visible_kpts,
+                "kp_min_person_area_px2": min_area,
+                "seg_mask_includes_all_noncrowd_persons": True,
             },
             "num_train_images": len(train_recs),
             "num_val_images": len(val_recs),
-            "num_train_persons": sum(len(r["persons"]) for r in train_recs),
-            "num_val_persons": sum(len(r["persons"]) for r in val_recs),
+            "num_train_kp_persons": sum(len(r["kp_persons"]) for r in train_recs),
+            "num_val_kp_persons": sum(len(r["kp_persons"]) for r in val_recs),
+            "num_train_seg_persons": sum(len(r["seg_persons"]) for r in train_recs),
+            "num_val_seg_persons": sum(len(r["seg_persons"]) for r in val_recs),
             "train": train_recs,
             "val": val_recs,
         }
@@ -316,21 +361,36 @@ def prepare_coco_person_subset(
     return manifest
 
 
-def decode_person_union_mask(persons: list[dict[str, Any]], height: int, width: int) -> np.ndarray:
-    """Decode and merge all valid person masks in an image into a binary (H, W) uint8 mask."""
+def _decode_seg_item(seg: Any, height: int, width: int) -> np.ndarray:
+    if isinstance(seg, list):
+        rles = mask_utils.frPyObjects(seg, height, width)
+        rle = mask_utils.merge(rles)
+    else:
+        rle = seg
+    m = mask_utils.decode(rle)
+    if m.ndim == 3:
+        m = m.any(axis=2).astype(np.uint8)
+    return (m > 0).astype(np.uint8)
+
+
+def decode_person_union_mask(
+    persons: list[dict[str, Any]],
+    height: int,
+    width: int,
+    crowd_segmentations: list[Any] | None = None,
+) -> np.ndarray:
+    """Decode and merge all non-crowd person masks into (H, W) uint8 (1=person, 0=bg, 255=crowd ignore)."""
     union = np.zeros((height, width), dtype=np.uint8)
     for p in persons:
-        seg = p["segmentation"]
-        if isinstance(seg, list):
-            rles = mask_utils.frPyObjects(seg, height, width)
-            rle = mask_utils.merge(rles)
-        else:
-            rle = seg
-        m = mask_utils.decode(rle)
-        if m.ndim == 3:
-            m = m.any(axis=2).astype(np.uint8)
-        union = np.maximum(union, m.astype(np.uint8))
-    return (union > 0).astype(np.uint8)
+        union = np.maximum(union, _decode_seg_item(p["segmentation"], height, width))
+    out = (union > 0).astype(np.uint8)
+    if crowd_segmentations:
+        crowd = np.zeros((height, width), dtype=np.uint8)
+        for seg in crowd_segmentations:
+            crowd = np.maximum(crowd, _decode_seg_item(seg, height, width))
+        # Mark crowd-only pixels as ignore_index=255 (never overriding explicit non-crowd person pixels)
+        out[(crowd > 0) & (out == 0)] = 255
+    return out
 
 
 def decode_single_person_mask(person: dict[str, Any], height: int, width: int) -> np.ndarray:
@@ -338,7 +398,7 @@ def decode_single_person_mask(person: dict[str, Any], height: int, width: int) -
 
 
 class CocoPersonSegDataset(Dataset):
-    """Binary person foreground/background semantic segmentation dataset."""
+    """Binary person foreground/background semantic segmentation dataset using ALL non-crowd persons."""
 
     def __init__(
         self,
@@ -360,7 +420,13 @@ class CocoPersonSegDataset(Dataset):
         img_path = self.images_root / rec["split"] / rec["file_name"]
         with Image.open(img_path) as im:
             img = im.convert("RGB")
-        mask_np = decode_person_union_mask(rec["persons"], rec["height"], rec["width"])
+        seg_persons = rec.get("seg_persons", rec.get("persons", []))
+        mask_np = decode_person_union_mask(
+            seg_persons,
+            rec["height"],
+            rec["width"],
+            crowd_segmentations=rec.get("crowd_segmentations"),
+        )
         mask = Image.fromarray(mask_np, mode="L")
 
         if self.is_train:
@@ -381,7 +447,10 @@ class CocoPersonSegDataset(Dataset):
         mask = TF.resize(mask, [self.img_size, self.img_size], interpolation=TF.InterpolationMode.NEAREST)
 
         img_t = TF.normalize(TF.to_tensor(img), mean=IMAGENET_MEAN, std=IMAGENET_STD)
-        mask_t = torch.from_numpy((np.asarray(mask, dtype=np.int64) > 0).astype(np.int64))
+        mask_arr = np.asarray(mask, dtype=np.int64)
+        # Preserve ignore_index=255 while mapping valid foreground pixels to 1 and background to 0
+        mask_out = np.where(mask_arr == 255, 255, (mask_arr > 0).astype(np.int64))
+        mask_t = torch.from_numpy(mask_out)
         return img_t, mask_t
 
 
@@ -441,7 +510,8 @@ class CocoSinglePersonKeypointDataset(Dataset):
 
         self.instances: list[dict[str, Any]] = []
         for rec in manifest_records:
-            for p in rec["persons"]:
+            kp_persons = rec.get("kp_persons", rec.get("persons", []))
+            for p in kp_persons:
                 self.instances.append(
                     {
                         "image_id": rec["image_id"],
@@ -498,11 +568,13 @@ class CocoSinglePersonKeypointDataset(Dataset):
         scale_j = float(torch.empty(1).uniform_(0.85, 1.15).item()) if self.is_train else 1.0
         rot_deg = float(torch.empty(1).uniform_(-25.0, 25.0).item()) if self.is_train else 0.0
         mat, crop_area = self._compute_crop_affine(inst["bbox"], scale_jitter=scale_j, rot_deg=rot_deg)
+        inv_mat = cv2.invertAffineTransform(mat).astype(np.float32)
 
         crop = cv2.warpAffine(img_rgb, mat, (self.in_w, self.in_h), flags=cv2.INTER_LINEAR, borderValue=(124, 116, 104))
 
         kps_raw = np.asarray(inst["keypoints"], dtype=np.float32).reshape(17, 3)
-        kpts_xy = kps_raw[:, :2].copy()
+        orig_kpts_xy = kps_raw[:, :2].copy()
+        kpts_xy = orig_kpts_xy.copy()
         kpts_vis = (kps_raw[:, 2] > 0).astype(np.float32)
 
         # Apply exact same affine transform to keypoints
@@ -537,6 +609,9 @@ class CocoSinglePersonKeypointDataset(Dataset):
             "heatmaps": torch.from_numpy(heatmaps),
             "coords_norm": torch.from_numpy(coords_norm),
             "coords_px": torch.from_numpy(kpts_xy),
+            "orig_coords_px": torch.from_numpy(orig_kpts_xy),
+            "orig_bbox": torch.tensor(inst["bbox"], dtype=torch.float32),
+            "inv_mat": torch.from_numpy(inv_mat),
             "weights": torch.from_numpy(weights),
             "crop_area": torch.tensor(crop_area, dtype=torch.float32),
             "orig_area": torch.tensor(float(inst["area"]), dtype=torch.float32),

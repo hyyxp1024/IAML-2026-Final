@@ -22,7 +22,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from shared.io_utils import ensure_dir, load_json, save_csv, save_json
+from shared.io_utils import ensure_dir, load_json, rel_path_str, save_csv, save_json
 from shared.seed import get_system_info, make_generator, seed_worker, set_seed
 from task4_seg_keypoint.src.data import CocoSinglePersonKeypointDataset, IMAGENET_MEAN, IMAGENET_STD
 from task4_seg_keypoint.src.keypoint_models import (
@@ -64,6 +64,10 @@ def evaluate_pose_model(
 
     preds_list: list[np.ndarray] = []
     gts_list: list[np.ndarray] = []
+    orig_gts_list: list[np.ndarray] = []
+    orig_bbox_list: list[np.ndarray] = []
+    orig_area_list: list[np.ndarray] = []
+    inv_mat_list: list[np.ndarray] = []
     w_list: list[np.ndarray] = []
     lat_ms: list[float] = []
 
@@ -88,12 +92,30 @@ def evaluate_pose_model(
 
         preds_list.append(pred_px)
         gts_list.append(batch["coords_px"].numpy())
+        orig_gts_list.append(batch["orig_coords_px"].numpy())
+        orig_bbox_list.append(batch["orig_bbox"].numpy())
+        orig_area_list.append(batch["orig_area"].numpy())
+        inv_mat_list.append(batch["inv_mat"].numpy())
         w_list.append(batch["weights"].numpy())
 
     pred_all = np.concatenate(preds_list, axis=0)
     gt_all = np.concatenate(gts_list, axis=0)
+    orig_gt_all = np.concatenate(orig_gts_list, axis=0)
+    orig_bbox_all = np.concatenate(orig_bbox_list, axis=0)
+    orig_area_all = np.concatenate(orig_area_list, axis=0)
+    inv_mat_all = np.concatenate(inv_mat_list, axis=0)
     w_all = np.concatenate(w_list, axis=0)
-    metrics = compute_keypoint_metrics(pred_all, gt_all, w_all, in_h=256, in_w=192)
+    metrics = compute_keypoint_metrics(
+        pred_all,
+        gt_all,
+        w_all,
+        in_h=256,
+        in_w=192,
+        inv_mats=inv_mat_all,
+        orig_gt_px=orig_gt_all,
+        orig_bboxes=orig_bbox_all,
+        orig_areas=orig_area_all,
+    )
     metrics["inference_ms_per_person"] = round(float(statistics.mean(lat_ms)), 3)
     return metrics, pred_all
 
@@ -120,6 +142,7 @@ def train_pose_run(
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp_enabled = device.type == "cuda"
     amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    need_scaler = amp_enabled and amp_dtype == torch.float16
 
     manifest = load_json(split_path)
     images_root = Path(data_root) / "images"
@@ -151,6 +174,7 @@ def train_pose_run(
     model = model.to(device)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    scaler = torch.amp.GradScaler("cuda", enabled=need_scaler)
     run_epochs = 1 if smoke_test else epochs
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, run_epochs), eta_min=lr * 0.02)
 
@@ -171,7 +195,20 @@ def train_pose_run(
         t_ep = time.perf_counter()
         model.train()
         loss_sum = 0.0
+        main_loss_sum = 0.0
+        bone_loss_sum = 0.0
         n_steps = 0
+
+        # Warm up Bone Loss after initial Gaussian peaks form (epochs 1-2 pure heatmap MSE, linear ramp epochs 3-5)
+        if bone_loss_weight > 0.0:
+            if run_epochs <= 3:
+                eff_bone_w = bone_loss_weight
+            elif epoch <= 2:
+                eff_bone_w = 0.0
+            else:
+                eff_bone_w = bone_loss_weight * min(1.0, float(epoch - 2) / 3.0)
+        else:
+            eff_bone_w = 0.0
 
         for step, batch in enumerate(train_loader):
             if max_steps > 0 and step >= max_steps:
@@ -193,18 +230,28 @@ def train_pose_run(
                     w_map = weights.view(-1, 17, 1, 1)
                     mse_map = ((out.float() - hms.float()) ** 2) * w_map
                     main_loss = mse_map.sum() / (weights.sum() * hms.shape[-2] * hms.shape[-1] + 1e-6)
-                    pred_coords = soft_argmax_2d(out, beta=15.0)
+                    pred_coords = soft_argmax_2d(out, beta=20.0)
 
-                if bone_loss_weight > 0.0:
+                if eff_bone_w > 0.0:
                     b_loss = compute_bone_loss(pred_coords, coords_norm.float(), weights)
-                    loss = main_loss + bone_loss_weight * b_loss
+                    loss = main_loss + eff_bone_w * b_loss
                 else:
+                    b_loss = main_loss.new_tensor(0.0)
                     loss = main_loss
 
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
-            optimizer.step()
+            if need_scaler:
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+                optimizer.step()
             loss_sum += float(loss.item())
+            main_loss_sum += float(main_loss.item())
+            bone_loss_sum += float(b_loss.item())
             n_steps += 1
         scheduler.step()
 
@@ -213,6 +260,9 @@ def train_pose_run(
             "epoch": epoch,
             "lr": round(optimizer.param_groups[0]["lr"], 8),
             "train_loss": round(loss_sum / max(1, n_steps), 6),
+            "train_main_loss": round(main_loss_sum / max(1, n_steps), 6),
+            "train_bone_loss": round(bone_loss_sum / max(1, n_steps), 6),
+            "eff_bone_w": round(eff_bone_w, 6),
             "val_PCK@0.05": val_m["PCK@0.05"],
             "val_PCK@0.10": val_m["PCK@0.10"],
             "val_OKS_AP": val_m["OKS_AP_50_95"],
@@ -253,7 +303,7 @@ def train_pose_run(
         "epochs": run_epochs,
         "total_train_time_sec": round(time.perf_counter() - t0, 2),
         "metrics": final_m,
-        "checkpoint": str(best_ckpt),
+        "checkpoint": rel_path_str(best_ckpt, PROJECT_ROOT),
     }
     save_json(summary, run_res_dir / "summary.json")
     print(
@@ -278,8 +328,9 @@ def run_all_keypoint_experiments(
         {"run_name": "direct_regression", "mode": "direct", "use_flip_swap": True, "bone_loss_weight": 0.0, "epochs": 35, "lr": 3e-4},
         {"run_name": "heatmap_base", "mode": "heatmap", "use_flip_swap": False, "bone_loss_weight": 0.0, "epochs": 35, "lr": 5e-4},
         {"run_name": "heatmap_flipswap", "mode": "heatmap", "use_flip_swap": True, "bone_loss_weight": 0.0, "epochs": 35, "lr": 5e-4},
-        {"run_name": "heatmap_boneloss", "mode": "heatmap", "use_flip_swap": False, "bone_loss_weight": 0.02, "epochs": 35, "lr": 5e-4},
-        {"run_name": "heatmap_full", "mode": "heatmap", "use_flip_swap": True, "bone_loss_weight": 0.02, "epochs": 35, "lr": 5e-4},
+        # Scale-matched bone_loss_weight=0.001 (~10% of heatmap MSE scale ~0.0015) with epoch 3-5 linear warmup
+        {"run_name": "heatmap_boneloss", "mode": "heatmap", "use_flip_swap": False, "bone_loss_weight": 0.001, "epochs": 35, "lr": 5e-4},
+        {"run_name": "heatmap_full", "mode": "heatmap", "use_flip_swap": True, "bone_loss_weight": 0.001, "epochs": 35, "lr": 5e-4},
     ]
     if smoke_test:
         specs = [specs[0], specs[1], specs[4]]
@@ -288,12 +339,36 @@ def run_all_keypoint_experiments(
     all_summaries: dict[str, Any] = {}
     saved_preds: dict[str, np.ndarray] = {}
 
+    manifest = load_json(split_path)
+    val_ds_ex = CocoSinglePersonKeypointDataset(manifest["val"], Path(data_root) / "images", is_train=False, use_flip_swap=False)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
     for sp in specs:
         rname = sp["run_name"]
         sum_file = res_root / rname / "summary.json"
-        if skip_existing and sum_file.is_file() and (Path(ckpt_dir) / rname / "best.pt").is_file():
-            print(f"[Task4 Keypoint] Skipping completed run: {rname}")
+        ckpt_file = Path(ckpt_dir) / rname / "best.pt"
+        if skip_existing and sum_file.is_file() and ckpt_file.is_file():
+            print(f"[Task4 Keypoint] Skipping completed run: {rname} (reloading 6 val examples)")
             all_summaries[rname] = load_json(sum_file)
+            ckpt = torch.load(ckpt_file, map_location=device, weights_only=True)
+            m_ex: nn.Module = (
+                ResNet18DirectPose(num_keypoints=17, pretrained=False)
+                if sp["mode"] == "direct"
+                else ResNet18HeatmapPose(num_keypoints=17, pretrained=False)
+            )
+            m_ex.load_state_dict(ckpt["state_dict"])
+            m_ex = m_ex.to(device).eval()
+            n_e = min(6, len(val_ds_ex))
+            if n_e > 0:
+                imgs_e = torch.stack([val_ds_ex[i]["image"] for i in range(n_e)], dim=0).to(device)
+                with torch.inference_mode():
+                    out_e = m_ex(imgs_e)
+                if sp["mode"] == "direct":
+                    cn = out_e.float().cpu().numpy()
+                    saved_preds[rname] = np.stack([cn[:, :, 0] * 192.0, cn[:, :, 1] * 256.0], axis=-1)
+                else:
+                    saved_preds[rname] = decode_heatmaps_argmax_offset(out_e, in_h=256, in_w=192)
+            del m_ex
             continue
         summary, preds = train_pose_run(
             run_name=rname,
@@ -314,20 +389,23 @@ def run_all_keypoint_experiments(
         saved_preds[rname] = preds
 
     # Export 6 cropped single-person examples + GT & model keypoint coordinates for plotting
-    manifest = load_json(split_path)
-    val_ds = CocoSinglePersonKeypointDataset(manifest["val"], Path(data_root) / "images", is_train=False, use_flip_swap=False)
-    n_ex = min(6, len(val_ds), *(len(v) for v in saved_preds.values())) if saved_preds else 0
+    n_ex = min(6, len(val_ds_ex), *(len(v) for v in saved_preds.values())) if saved_preds else 0
     if n_ex > 0:
-        ex_rgb = np.stack([_denorm_rgb(val_ds[i]["image"]) for i in range(n_ex)], axis=0)
-        ex_gt = np.stack([val_ds[i]["coords_px"].numpy() for i in range(n_ex)], axis=0)
-        ex_w = np.stack([val_ds[i]["weights"].numpy() for i in range(n_ex)], axis=0)
+        ex_rgb = np.stack([_denorm_rgb(val_ds_ex[i]["image"]) for i in range(n_ex)], axis=0)
+        ex_gt = np.stack([val_ds_ex[i]["coords_px"].numpy() for i in range(n_ex)], axis=0)
+        ex_w = np.stack([val_ds_ex[i]["weights"].numpy() for i in range(n_ex)], axis=0)
         npz_dict: dict[str, Any] = {"rgb_uint8": ex_rgb, "gt_coords_px": ex_gt, "weights": ex_w}
         for rname, arr in saved_preds.items():
             npz_dict[f"pred_{rname}"] = arr[:n_ex].astype(np.float32)
         ensure_dir(Path(examples_npz).parent)
         np.savez_compressed(examples_npz, **npz_dict)
 
-    payload = {"system_info": get_system_info(), "seed": seed, "examples_npz": str(examples_npz), "models": all_summaries}
+    payload = {
+        "system_info": get_system_info(),
+        "seed": seed,
+        "examples_npz": rel_path_str(examples_npz, PROJECT_ROOT),
+        "models": all_summaries,
+    }
     save_json(payload, res_root / "keypoint_results.json")
     return payload
 

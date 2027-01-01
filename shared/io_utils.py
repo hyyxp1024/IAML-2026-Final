@@ -15,6 +15,14 @@ def ensure_dir(path: str | Path) -> Path:
     return p
 
 
+def rel_path_str(path: str | Path, root: str | Path) -> str:
+    """Return a portable POSIX path relative to root when possible."""
+    try:
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return Path(path).as_posix()
+
+
 def _write_text_safe(target: Path, content: str) -> Path:
     """Write UTF-8 text atomically when supported, falling back cleanly on Windows junctions."""
     resolved = target.resolve()

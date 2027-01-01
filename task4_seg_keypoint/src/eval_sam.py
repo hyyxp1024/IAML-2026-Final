@@ -21,7 +21,7 @@ import torch
 from PIL import Image
 from transformers import SamModel, SamProcessor
 
-from shared.io_utils import ensure_dir, load_json, save_json
+from shared.io_utils import ensure_dir, load_json, rel_path_str, save_json
 from shared.seed import get_system_info, set_seed
 from task4_seg_keypoint.src.data import decode_person_union_mask, decode_single_person_mask
 from task4_seg_keypoint.src.train_seg import compute_seg_metrics_from_masks
@@ -84,45 +84,66 @@ def _predict_sam_for_image(
     prompt_mode: str,
     device: torch.device,
 ) -> np.ndarray:
-    """Predict union person mask for one image using cached image embeddings across persons."""
+    """Predict union person mask across ALL non-crowd persons using cached image embeddings.
+
+    Encodes pixel_values ONCE per image and rescales per-person prompt coordinates directly
+    into SAM's reshaped 1024-longest-side space (eliminating redundant per-person CPU image
+    resizing/normalization inside the loop).
+    """
     w, h = img_pil.size
     union_pred = np.zeros((h, w), dtype=np.uint8)
+    if not persons:
+        return union_pred
 
-    # Encode image once, reuse embeddings across all persons in the image
-    base_inputs = processor(images=img_pil, return_tensors="pt").to(device)
-    image_embeddings = model.get_image_embeddings(base_inputs["pixel_values"])
+    # Encode image once; reuse embeddings and resize metadata across every person in the image
+    base_inputs = processor(images=img_pil, return_tensors="pt")
+    pixel_values = base_inputs["pixel_values"].to(device, non_blocking=True)
+    orig_sizes = base_inputs["original_sizes"]  # (1, 2) -> [orig_h, orig_w]
+    reshaped_sizes = base_inputs["reshaped_input_sizes"]  # (1, 2) -> [res_h, res_w]
+    sy = float(reshaped_sizes[0, 0].item()) / max(1.0, float(orig_sizes[0, 0].item()))
+    sx = float(reshaped_sizes[0, 1].item()) / max(1.0, float(orig_sizes[0, 1].item()))
+
+    image_embeddings = model.get_image_embeddings(pixel_values)
 
     for p in persons:
         p_mask = decode_single_person_mask(p, h, w)
         x, y, bw, bh = p["bbox"]
         box_xyxy = [float(x), float(y), float(x + bw), float(y + bh)]
 
+        input_points = None
+        input_labels = None
+        input_boxes = None
+
         if prompt_mode == "single_point":
             pts = _sample_interior_points(p_mask, n_pos=1)
-            lbls = [1]
-            inp = processor(images=img_pil, input_points=[[pts]], input_labels=[[lbls]], return_tensors="pt").to(device)
+            pts_scaled = [[px * sx, py * sy] for px, py in pts]
+            input_points = torch.tensor([[pts_scaled]], dtype=torch.float32, device=device)  # (1, 1, 1, 2)
+            input_labels = torch.tensor([[[1]]], dtype=torch.int64, device=device)  # (1, 1, 1)
         elif prompt_mode == "pos_neg_points":
             pos_pts = _sample_interior_points(p_mask, n_pos=3)
             neg_pts = _sample_exterior_negative_points(p_mask, p["bbox"], n_neg=2)
             pts = pos_pts + neg_pts
             lbls = [1] * len(pos_pts) + [0] * len(neg_pts)
-            inp = processor(images=img_pil, input_points=[[pts]], input_labels=[[lbls]], return_tensors="pt").to(device)
+            pts_scaled = [[px * sx, py * sy] for px, py in pts]
+            input_points = torch.tensor([[pts_scaled]], dtype=torch.float32, device=device)  # (1, 1, N, 2)
+            input_labels = torch.tensor([[lbls]], dtype=torch.int64, device=device)  # (1, 1, N)
         elif prompt_mode == "bounding_box":
-            inp = processor(images=img_pil, input_boxes=[[box_xyxy]], return_tensors="pt").to(device)
+            b_scaled = [box_xyxy[0] * sx, box_xyxy[1] * sy, box_xyxy[2] * sx, box_xyxy[3] * sy]
+            input_boxes = torch.tensor([[b_scaled]], dtype=torch.float32, device=device)  # (1, 1, 4)
         else:
             raise ValueError(f"Unknown SAM prompt_mode: {prompt_mode!r}")
 
         outputs = model(
             image_embeddings=image_embeddings,
-            input_points=inp.get("input_points"),
-            input_labels=inp.get("input_labels"),
-            input_boxes=inp.get("input_boxes"),
+            input_points=input_points,
+            input_labels=input_labels,
+            input_boxes=input_boxes,
             multimask_output=True,
         )
         masks = processor.image_processor.post_process_masks(
             outputs.pred_masks.cpu(),
-            inp["original_sizes"].cpu(),
-            inp["reshaped_input_sizes"].cpu(),
+            orig_sizes.cpu(),
+            reshaped_sizes.cpu(),
         )[0]  # (1, 3, H, W)
         iou_scores = outputs.iou_scores.cpu().squeeze()  # (3,)
         best_idx = int(torch.argmax(iou_scores).item())
@@ -171,12 +192,18 @@ def run_sam_evaluation(
             img_path = images_root / rec["split"] / rec["file_name"]
             with Image.open(img_path) as im:
                 img_pil = im.convert("RGB")
-            gt_mask = decode_person_union_mask(rec["persons"], rec["height"], rec["width"])
+            seg_persons = rec.get("seg_persons", rec.get("persons", []))
+            gt_mask = decode_person_union_mask(
+                seg_persons,
+                rec["height"],
+                rec["width"],
+                crowd_segmentations=rec.get("crowd_segmentations"),
+            )
 
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             t0 = time.perf_counter()
-            pred_mask = _predict_sam_for_image(model, processor, img_pil, rec["persons"], mode, device)
+            pred_mask = _predict_sam_for_image(model, processor, img_pil, seg_persons, mode, device)
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             lat_ms.append((time.perf_counter() - t0) * 1000.0)
@@ -215,7 +242,8 @@ def run_sam_evaluation(
         "model_id": model_id,
         "eval_size": eval_size,
         "num_val_images": len(val_records),
-        "examples_npz": str(examples_npz),
+        "uses_all_noncrowd_seg_persons": True,
+        "examples_npz": rel_path_str(examples_npz, PROJECT_ROOT),
         "prompt_modes": results_by_mode,
     }
     save_json(payload, output_json)

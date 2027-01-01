@@ -12,6 +12,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from shared.io_utils import load_json, save_csv, save_json  # noqa: E402
+from task1_cls_robustness.src.audit_overlap import run_overlap_audit  # noqa: E402
 from task1_cls_robustness.src.benchmark import run_benchmark  # noqa: E402
 from task1_cls_robustness.src.explain import run_explain  # noqa: E402
 from task1_cls_robustness.src.robustness import run_robustness  # noqa: E402
@@ -80,6 +81,7 @@ def main() -> None:
     p.add_argument("--skip-benchmark", action="store_true")
     p.add_argument("--skip-robustness", action="store_true")
     p.add_argument("--skip-explain", action="store_true")
+    p.add_argument("--skip-audit", action="store_true")
     p.add_argument("--smoke-test", action="store_true", help="Fast end-to-end verification across all pipeline stages")
     args = p.parse_args()
 
@@ -178,6 +180,17 @@ def main() -> None:
             stat_samples_per_class=2 if args.smoke_test else 50,
             batch_size=64,
             num_workers=0 if args.smoke_test else args.num_workers,
+            seed=args.seed,
+        )
+
+    if not args.skip_audit and not args.smoke_test:
+        run_overlap_audit(
+            data_root=args.data_root,
+            split_path=args.split_path,
+            checkpoint_dir=ckpt_dir,
+            output_json=results_root / "overlap_audit.json",
+            batch_size=args.eval_batch_size,
+            num_workers=args.num_workers,
             seed=args.seed,
         )
 

@@ -12,7 +12,7 @@ from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 from sklearn.metrics import silhouette_score
 
-from shared.io_utils import ensure_dir, save_json
+from shared.io_utils import ensure_dir, rel_path_str, save_json
 from shared.seed import set_seed
 from task2_ssl_anomaly.src.data import STL10_CLASSES
 
@@ -99,7 +99,7 @@ def run_feature_analysis(
         "seed": seed,
         "class_names": STL10_CLASSES,
         "tsne_num_samples": int(len(sub_idx)),
-        "tsne_npz": str(tsne_npz),
+        "tsne_npz": rel_path_str(tsne_npz, PROJECT_ROOT),
         "encoders": {},
     }
     npz_payload: dict[str, Any] = {

@@ -78,7 +78,7 @@ class ResNet18DirectPose(nn.Module):
         return self.head(self.backbone(x)).view(-1, self.num_keypoints, 2)
 
 
-def soft_argmax_2d(heatmaps: torch.Tensor, beta: float = 10.0) -> torch.Tensor:
+def soft_argmax_2d(heatmaps: torch.Tensor, beta: float = 20.0) -> torch.Tensor:
     """Differentiable spatial Soft-Argmax returning normalized (B, K, 2) coordinates in [0, 1]."""
     b, k, h, w = heatmaps.shape
     probs = F.softmax(heatmaps.float().view(b, k, -1) * beta, dim=-1).view(b, k, h, w)
@@ -138,42 +138,81 @@ def compute_bone_loss(
     return total / (valid_bones + 1e-6)
 
 
+def map_crop_coords_to_orig(coords_crop_px: np.ndarray, inv_mats: np.ndarray) -> np.ndarray:
+    """Transform (N, K, 2) crop pixel predictions back to original image coordinates via (N, 2, 3) inv_mats."""
+    ones = np.ones((*coords_crop_px.shape[:2], 1), dtype=np.float32)
+    hom = np.concatenate([coords_crop_px.astype(np.float32), ones], axis=-1)  # (N, K, 3)
+    return np.einsum("nkc,ndc->nkd", hom, inv_mats.astype(np.float32)).astype(np.float32)
+
+
 def compute_keypoint_metrics(
     pred_px: np.ndarray,
     gt_px: np.ndarray,
     weights: np.ndarray,
     in_h: int = 256,
     in_w: int = 192,
+    inv_mats: np.ndarray | None = None,
+    orig_gt_px: np.ndarray | None = None,
+    orig_bboxes: np.ndarray | None = None,
+    orig_areas: np.ndarray | None = None,
 ) -> dict[str, Any]:
-    """Compute PCK@0.05, PCK@0.1 (normalized by crop diagonal), COCO OKS mean/AP, and per-part accuracy."""
-    # pred_px, gt_px: (N, 17, 2); weights: (N, 17)
-    dists = np.linalg.norm(pred_px - gt_px, axis=-1)  # (N, 17)
-    # Normalize PCK by crop person reference scale (diagonal of crop input 256x192 -> 320 px)
-    ref_scale = math.hypot(in_h, in_w)
-    norm_dists = dists / ref_scale
+    """Compute PCK@0.05, PCK@0.10, COCO OKS mean/AP, and per-part accuracy.
+
+    When `inv_mats`, `orig_gt_px`, `orig_bboxes`, and `orig_areas` are provided, predictions are
+    mapped back into original image coordinates so:
+      - PCK@0.05 / PCK@0.10 are normalized per-person by tight bbox diagonal `hypot(bw, bh)`
+        (plus `PCK_maxside@0.05/0.10` normalized by `max(bw, bh)`).
+      - COCO OKS uses each person's exact ground-truth segmentation area `s^2 = orig_area`.
+    """
+    use_orig = (
+        inv_mats is not None
+        and orig_gt_px is not None
+        and orig_bboxes is not None
+        and orig_areas is not None
+    )
+    if use_orig:
+        pred_eval = map_crop_coords_to_orig(pred_px, inv_mats)
+        gt_eval = orig_gt_px.astype(np.float32)
+        dists = np.linalg.norm(pred_eval - gt_eval, axis=-1)  # (N, 17)
+        bw = np.maximum(orig_bboxes[:, 2].astype(np.float32), 1.0)
+        bh = np.maximum(orig_bboxes[:, 3].astype(np.float32), 1.0)
+        ref_diag = np.hypot(bw, bh)[:, None]  # (N, 1)
+        ref_maxside = np.maximum(bw, bh)[:, None]  # (N, 1)
+        norm_dists = dists / ref_diag
+        norm_dists_maxside = dists / ref_maxside
+        s2_arr = np.maximum(orig_areas.astype(np.float32), 1.0)
+        pck_norm_note = "original_image_tight_bbox_diagonal"
+        oks_scale_note = "exact_coco_gt_segmentation_area"
+    else:
+        dists = np.linalg.norm(pred_px - gt_px, axis=-1)  # (N, 17)
+        ref_scale = math.hypot(in_h, in_w)
+        norm_dists = dists / ref_scale
+        norm_dists_maxside = dists / float(max(in_h, in_w))
+        s2_arr = np.full((len(pred_px),), float(in_h * in_w) / (1.25 * 1.25), dtype=np.float32)
+        pck_norm_note = "crop_diagonal_fallback"
+        oks_scale_note = "crop_area_fallback"
+
     vis_mask = weights > 0.5
 
-    def _pck(thresh: float, joint_indices: list[int] | None = None) -> float:
+    def _pck(dist_mat: np.ndarray, thresh: float, joint_indices: list[int] | None = None) -> float:
         if joint_indices is None:
             m = vis_mask
-            d = norm_dists
+            d = dist_mat
         else:
             m = vis_mask[:, joint_indices]
-            d = norm_dists[:, joint_indices]
+            d = dist_mat[:, joint_indices]
         denom = int(m.sum())
         if denom == 0:
             return 0.0
         return round(100.0 * float((d[m] <= thresh).mean()), 3)
 
-    # COCO OKS per instance (scale s^2 approximated by effective person area inside 256x192 crop: (in_h*in_w)/(1.25^2))
-    s2 = float(in_h * in_w) / (1.25 * 1.25)
     k2 = (2.0 * COCO_OKS_SIGMAS) ** 2  # (17,)
     oks_per_inst: list[float] = []
     for n in range(len(pred_px)):
         m = vis_mask[n]
         if not np.any(m):
             continue
-        e = (dists[n, m] ** 2) / (2.0 * s2 * k2[m])
+        e = (dists[n, m] ** 2) / (2.0 * float(s2_arr[n]) * k2[m])
         oks_per_inst.append(float(np.mean(np.exp(-e))))
 
     oks_arr = np.asarray(oks_per_inst, dtype=np.float32) if oks_per_inst else np.zeros((1,), dtype=np.float32)
@@ -183,18 +222,29 @@ def compute_keypoint_metrics(
     per_part: dict[str, dict[str, float]] = {}
     for gname, j_ids in PART_GROUPS.items():
         per_part[gname] = {
-            "PCK@0.05": _pck(0.05, j_ids),
-            "PCK@0.10": _pck(0.10, j_ids),
+            "PCK@0.05": _pck(norm_dists, 0.05, j_ids),
+            "PCK@0.10": _pck(norm_dists, 0.10, j_ids),
         }
 
     per_joint: list[dict[str, Any]] = []
     for j, jname in enumerate(COCO_KEYPOINT_NAMES):
-        per_joint.append({"id": j, "name": jname, "PCK@0.05": _pck(0.05, [j]), "PCK@0.10": _pck(0.10, [j])})
+        per_joint.append(
+            {
+                "id": j,
+                "name": jname,
+                "PCK@0.05": _pck(norm_dists, 0.05, [j]),
+                "PCK@0.10": _pck(norm_dists, 0.10, [j]),
+            }
+        )
 
     return {
         "num_instances": int(len(pred_px)),
-        "PCK@0.05": _pck(0.05),
-        "PCK@0.10": _pck(0.10),
+        "pck_normalization": pck_norm_note,
+        "oks_scale_source": oks_scale_note,
+        "PCK@0.05": _pck(norm_dists, 0.05),
+        "PCK@0.10": _pck(norm_dists, 0.10),
+        "PCK_maxside@0.05": _pck(norm_dists_maxside, 0.05),
+        "PCK_maxside@0.10": _pck(norm_dists_maxside, 0.10),
         "OKS_mean": round(100.0 * float(oks_arr.mean()), 3),
         "OKS_AP_50": round(100.0 * float((oks_arr >= 0.50).mean()), 3),
         "OKS_AP_75": round(100.0 * float((oks_arr >= 0.75).mean()), 3),

@@ -19,7 +19,7 @@ from sklearn.metrics import average_precision_score, roc_auc_score, roc_curve
 from torch.utils.data import DataLoader, Subset
 from torchvision import datasets
 
-from shared.io_utils import ensure_dir, save_json
+from shared.io_utils import ensure_dir, rel_path_str, save_json
 from shared.seed import get_system_info, set_seed
 from task2_ssl_anomaly.src.data import (
     MVTecAnomalyDataset,
@@ -81,7 +81,7 @@ def _build_anomaly_datasets(
     return Subset(tr_full, normal_idx), te_full, y_anom, f"STL10-normal_{normal_class}_{STL10_CLASSES[normal_class]}"
 
 
-def _finetune_normal_vae(
+def _train_normal_vae(
     base_vae_ckpt: Path | None,
     normal_train_ds: Any,
     device: torch.device,
@@ -92,7 +92,7 @@ def _finetune_normal_vae(
     latent_dim: int = 128,
     max_steps: int = 0,
 ) -> ConvVAE:
-    """Adapt pretrained VAE (or train from scratch) strictly on normal-class training images."""
+    """Train from scratch (base_vae_ckpt=None) or adapt a pretrained VAE strictly on normal-class images."""
     if base_vae_ckpt is not None and base_vae_ckpt.is_file():
         ckpt = torch.load(base_vae_ckpt, map_location=device, weights_only=True)
         model = ConvVAE(latent_dim=int(ckpt["config"]["latent_dim"]), variational=(ckpt["method"] == "vae"))
@@ -100,6 +100,11 @@ def _finetune_normal_vae(
     else:
         model = ConvVAE(latent_dim=latent_dim, variational=True)
     model = model.to(device).train()
+
+    amp_enabled = device.type == "cuda"
+    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    need_scaler = amp_enabled and amp_dtype == torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=need_scaler)
 
     loader = DataLoader(normal_train_ds, batch_size=min(batch_size, len(normal_train_ds)), shuffle=True, num_workers=0)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
@@ -109,12 +114,31 @@ def _finetune_normal_vae(
                 break
             x = x.to(device)
             opt.zero_grad(set_to_none=True)
-            recon, mu, logvar = model(x)
-            loss, _, _ = ConvVAE.compute_loss(x, recon, mu, logvar, kl_weight=kl_weight)
-            loss.backward()
-            opt.step()
+            with torch.amp.autocast(device_type=device.type, enabled=amp_enabled, dtype=amp_dtype):
+                recon, mu, logvar = model(x)
+                loss, _, _ = ConvVAE.compute_loss(x, recon, mu, logvar, kl_weight=kl_weight)
+            if need_scaler:
+                scaler.scale(loss).backward()
+                scaler.step(opt)
+                scaler.update()
+            else:
+                loss.backward()
+                opt.step()
     model.eval()
     return model
+
+
+def _combine_vae_zscore_using_train_stats(
+    mse_train: np.ndarray,
+    kl_train: np.ndarray,
+    mse_test: np.ndarray,
+    kl_test: np.ndarray,
+    kl_alpha: float = 0.5,
+) -> np.ndarray:
+    """Standardize test MSE and KL strictly using normal-train statistics (no test-set leakage)."""
+    z_mse = (mse_test - float(mse_train.mean())) / (float(mse_train.std()) + 1e-8)
+    z_kl = (kl_test - float(kl_train.mean())) / (float(kl_train.std()) + 1e-8)
+    return z_mse + kl_alpha * z_kl
 
 
 @torch.inference_mode()
@@ -250,40 +274,74 @@ def run_anomaly_detection(
     vae_ckpt = ckpt_root / vae_run / "model.pt"
     if vae_ckpt.is_file():
         vae_unlab, _ = load_ssl_checkpoint(vae_ckpt, device)
+        mse_u_tr, kl_u_tr = _score_vae(vae_unlab, norm_tr_recon, device, max_batches=max_b)
         mse_u, kl_u = _score_vae(vae_unlab, te_recon, device, max_batches=max_b)
         y_eval = y_anom_full[: len(mse_u)]
         if len(np.unique(y_eval)) >= 2:
             methods_out[f"{vae_run}_unlabeled_mse"] = _roc_metrics(y_eval, mse_u)
             methods_out[f"{vae_run}_unlabeled_kl"] = _roc_metrics(y_eval, kl_u)
             methods_out[f"{vae_run}_unlabeled_mse_plus_kl"] = _roc_metrics(y_eval, mse_u + 1e-3 * kl_u)
-            print(f"  {vae_run} (unlabeled) | MSE AUROC={methods_out[f'{vae_run}_unlabeled_mse']['auroc']:.4f} | MSE+KL={methods_out[f'{vae_run}_unlabeled_mse_plus_kl']['auroc']:.4f}")
+            comb_u = _combine_vae_zscore_using_train_stats(mse_u_tr, kl_u_tr, mse_u, kl_u, kl_alpha=0.5)
+            methods_out[f"{vae_run}_unlabeled_mse_kl_zscore"] = _roc_metrics(y_eval, comb_u)
+            print(
+                f"  {vae_run} (unlabeled) | MSE AUROC={methods_out[f'{vae_run}_unlabeled_mse']['auroc']:.4f} "
+                f"| MSE+KL={methods_out[f'{vae_run}_unlabeled_mse_plus_kl']['auroc']:.4f} "
+                f"| Z-score(train-stats)={methods_out[f'{vae_run}_unlabeled_mse_kl_zscore']['auroc']:.4f}"
+            )
         del vae_unlab
 
-    # 2. Normal-class adapted VAE (standard one-class reconstruction paradigm)
-    print(f"[Anomaly] Adapting normal-only VAE ({2 if smoke_test else normal_vae_epochs} epochs) ...")
-    norm_vae = _finetune_normal_vae(
-        base_vae_ckpt=vae_ckpt if vae_ckpt.is_file() else None,
+    # 2a. Pure one-class VAE trained strictly from scratch on normal-class images only (zero anomaly exposure)
+    scratch_epochs = 2 if smoke_test else max(50, normal_vae_epochs)
+    print(f"[Anomaly] Training strict normal-only scratch VAE ({scratch_epochs} epochs) ...")
+    scratch_vae = _train_normal_vae(
+        base_vae_ckpt=None,
         normal_train_ds=norm_tr_recon,
         device=device,
-        epochs=2 if smoke_test else normal_vae_epochs,
+        epochs=scratch_epochs,
+        lr=1e-3,
         max_steps=2 if smoke_test else 0,
     )
-    mse_n, kl_n = _score_vae(norm_vae, te_recon, device, max_batches=max_b)
-    y_eval = y_anom_full[: len(mse_n)]
+    mse_s_tr, kl_s_tr = _score_vae(scratch_vae, norm_tr_recon, device, max_batches=max_b)
+    mse_s, kl_s = _score_vae(scratch_vae, te_recon, device, max_batches=max_b)
+    y_eval = y_anom_full[: len(mse_s)]
     if len(np.unique(y_eval)) >= 2:
-        methods_out["vae_normal_adapted_mse"] = _roc_metrics(y_eval, mse_n)
-        methods_out["vae_normal_adapted_kl"] = _roc_metrics(y_eval, kl_n)
-        # Standardized combined score
-        comb = (mse_n - mse_n.mean()) / (mse_n.std() + 1e-8) + 0.5 * (kl_n - kl_n.mean()) / (kl_n.std() + 1e-8)
-        methods_out["vae_normal_adapted_mse_kl_zscore"] = _roc_metrics(y_eval, comb)
+        methods_out["vae_normal_scratch_mse"] = _roc_metrics(y_eval, mse_s)
+        methods_out["vae_normal_scratch_kl"] = _roc_metrics(y_eval, kl_s)
+        comb_s = _combine_vae_zscore_using_train_stats(mse_s_tr, kl_s_tr, mse_s, kl_s, kl_alpha=0.5)
+        methods_out["vae_normal_scratch_mse_kl_zscore"] = _roc_metrics(y_eval, comb_s)
         print(
-            f"  VAE (normal-adapted) | MSE AUROC={methods_out['vae_normal_adapted_mse']['auroc']:.4f} "
-            f"| KL AUROC={methods_out['vae_normal_adapted_kl']['auroc']:.4f} "
-            f"| Combined={methods_out['vae_normal_adapted_mse_kl_zscore']['auroc']:.4f}"
+            f"  VAE (normal-scratch) | MSE AUROC={methods_out['vae_normal_scratch_mse']['auroc']:.4f} "
+            f"| KL AUROC={methods_out['vae_normal_scratch_kl']['auroc']:.4f} "
+            f"| Combined(train-stats)={methods_out['vae_normal_scratch_mse_kl_zscore']['auroc']:.4f}"
         )
     if len(np.unique(y_anom_full)) >= 2:
-        _export_recon_examples(norm_vae, te_recon, y_anom_full, device, Path(recon_npz))
-    del norm_vae
+        _export_recon_examples(scratch_vae, te_recon, y_anom_full, device, Path(recon_npz))
+    del scratch_vae
+
+    # 2b. Normal-class adapted VAE (fine-tuned from unlabeled pretrained VAE; compare against scratch one-class)
+    if vae_ckpt.is_file():
+        print(f"[Anomaly] Adapting pretrained VAE on normal-only images ({2 if smoke_test else normal_vae_epochs} epochs) ...")
+        norm_vae = _train_normal_vae(
+            base_vae_ckpt=vae_ckpt,
+            normal_train_ds=norm_tr_recon,
+            device=device,
+            epochs=2 if smoke_test else normal_vae_epochs,
+            max_steps=2 if smoke_test else 0,
+        )
+        mse_n_tr, kl_n_tr = _score_vae(norm_vae, norm_tr_recon, device, max_batches=max_b)
+        mse_n, kl_n = _score_vae(norm_vae, te_recon, device, max_batches=max_b)
+        y_eval = y_anom_full[: len(mse_n)]
+        if len(np.unique(y_eval)) >= 2:
+            methods_out["vae_normal_adapted_mse"] = _roc_metrics(y_eval, mse_n)
+            methods_out["vae_normal_adapted_kl"] = _roc_metrics(y_eval, kl_n)
+            comb_n = _combine_vae_zscore_using_train_stats(mse_n_tr, kl_n_tr, mse_n, kl_n, kl_alpha=0.5)
+            methods_out["vae_normal_adapted_mse_kl_zscore"] = _roc_metrics(y_eval, comb_n)
+            print(
+                f"  VAE (normal-adapted) | MSE AUROC={methods_out['vae_normal_adapted_mse']['auroc']:.4f} "
+                f"| KL AUROC={methods_out['vae_normal_adapted_kl']['auroc']:.4f} "
+                f"| Combined(train-stats)={methods_out['vae_normal_adapted_mse_kl_zscore']['auroc']:.4f}"
+            )
+        del norm_vae
 
     # 3. Contrastive & SSL feature-distance anomaly detection
     if ssl_runs is None:
@@ -331,7 +389,8 @@ def run_anomaly_detection(
         "seed": seed,
         "protocol": protocol,
         "normal_class": normal_class,
-        "recon_examples_npz": str(recon_npz),
+        "zscore_stats_source": "normal_train_only",
+        "recon_examples_npz": rel_path_str(recon_npz, PROJECT_ROOT),
         "methods": methods_out,
     }
     save_json(payload, output_json)

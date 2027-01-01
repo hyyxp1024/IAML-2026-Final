@@ -36,18 +36,34 @@ def _amp_dtype(device: torch.device) -> torch.dtype:
 
 
 def measure_flops(model: nn.Module, img_size: int = 224) -> dict[str, float]:
-    """Compute static MACs (fvcore convention) and 2x FLOPs on a single (1, 3, H, W) input."""
+    """Compute static MACs (fvcore convention) and 2x FLOPs on a single (1, 3, H, W) input.
+
+    Temporarily disables fused SDPA attention in timm ViT blocks so fvcore accurately accounts
+    for QK^T and Attn@V matmuls instead of silently skipping fused attention ops.
+    """
     model_cpu = model.to("cpu").eval()
-    dummy = torch.randn(1, 3, img_size, img_size)
-    flops_analyzer = FlopCountAnalysis(model_cpu, dummy)
-    flops_analyzer.unsupported_ops_warnings(False)
-    flops_analyzer.uncalled_modules_warnings(False)
-    macs = float(flops_analyzer.total())
+    saved_fused: list[tuple[nn.Module, bool]] = []
+    for mod in model_cpu.modules():
+        if hasattr(mod, "fused_attn"):
+            saved_fused.append((mod, bool(mod.fused_attn)))
+            mod.fused_attn = False
+    try:
+        dummy = torch.randn(1, 3, img_size, img_size)
+        flops_analyzer = FlopCountAnalysis(model_cpu, dummy)
+        flops_analyzer.unsupported_ops_warnings(False)
+        flops_analyzer.uncalled_modules_warnings(False)
+        macs = float(flops_analyzer.total())
+    finally:
+        for mod, old_val in saved_fused:
+            mod.fused_attn = old_val
     return {
         "macs": int(macs),
         "macs_g": round(macs / 1e9, 4),
         "flops_2x_g": round((2.0 * macs) / 1e9, 4),
-        "convention_note": "fvcore counts 1 MAC (multiply-add) as 1 op; flops_2x_g = 2 * macs_g.",
+        "convention_note": (
+            "fvcore counts 1 MAC (multiply-add) as 1 op; flops_2x_g = 2 * macs_g; "
+            "ViT fused_attn disabled during profiling so SDPA attention matmuls are included."
+        ),
     }
 
 

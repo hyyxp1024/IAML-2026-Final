@@ -20,7 +20,7 @@ import torchvision.transforms.functional as TF
 from torch.utils.data import DataLoader
 from torchvision.transforms import InterpolationMode
 
-from shared.io_utils import ensure_dir, save_json
+from shared.io_utils import ensure_dir, rel_path_str, save_json
 from shared.seed import get_system_info, set_seed
 from task1_cls_robustness.src.data import (
     IMAGENET_MEAN,
@@ -267,7 +267,7 @@ def run_robustness(
         "system_info": get_system_info(),
         "seed": seed,
         "num_val": len(val_ds) if max_batches <= 0 else min(len(val_ds), max_batches * batch_size),
-        "perturbation_examples_npz": str(demo_npz),
+        "perturbation_examples_npz": rel_path_str(demo_npz, PROJECT_ROOT),
         "runs": {},
     }
 

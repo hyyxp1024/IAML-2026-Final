@@ -12,7 +12,7 @@ from typing import Any
 import torch
 from ultralytics import YOLO
 
-from shared.io_utils import ensure_dir, load_json, save_json
+from shared.io_utils import ensure_dir, load_json, rel_path_str, save_json
 from shared.seed import get_system_info, set_seed
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -31,6 +31,7 @@ def _export_yolo_predictions(
     iou: float,
     out_path: Path,
     batch_size: int = 16,
+    max_det: int = 300,
 ) -> list[dict[str, Any]]:
     preds: list[dict[str, Any]] = []
     file_paths = [img["file_name"] for img in test_images]
@@ -44,7 +45,7 @@ def _export_yolo_predictions(
             imgsz=imgsz,
             conf=conf,
             iou=iou,
-            max_det=300,
+            max_det=max_det,
             verbose=False,
             device=0 if torch.cuda.is_available() else "cpu",
         )
@@ -126,12 +127,13 @@ def train_yolov8(
     test_meta = load_json(test_coco)
     test_images = test_meta["images"][:8] if smoke_test else test_meta["images"]
 
-    print(f"[Task3 YOLOv8] Exporting predictions for {len(test_images)} VOC2007 test images ...")
+    print(f"[Task3 YOLOv8] Exporting predictions for {len(test_images)} VOC2007 test images (selected strictly on val) ...")
     coco_out = pred_dir_p / "yolov8s_test_coco.json"
     raw_out = pred_dir_p / "yolov8s_test_raw.json"
     eval_sz = 320 if smoke_test else imgsz
-    preds = _export_yolo_predictions(eval_model, test_images, imgsz=eval_sz, conf=0.001, iou=0.65, out_path=coco_out)
-    _export_yolo_predictions(eval_model, test_images, imgsz=eval_sz, conf=0.05, iou=0.99, out_path=raw_out)
+    preds = _export_yolo_predictions(eval_model, test_images, imgsz=eval_sz, conf=0.001, iou=0.65, out_path=coco_out, max_det=300)
+    # Use high max_det=1000 under iou=0.99 so dense scenes do not saturate candidate quota before NMS sweep
+    _export_yolo_predictions(eval_model, test_images, imgsz=eval_sz, conf=0.05, iou=0.99, out_path=raw_out, max_det=1000)
 
     summary = {
         "model": "yolov8s",
@@ -140,11 +142,12 @@ def train_yolov8(
         "epochs": run_epochs,
         "imgsz": eval_sz,
         "seed": seed,
+        "model_selection_protocol": "val_split_best_checkpoint_single_test_eval",
         "total_train_time_sec": round(train_sec, 2),
         "num_test_predictions": len(preds),
-        "checkpoint": str(best_pt),
-        "coco_predictions": str(coco_out),
-        "raw_predictions": str(raw_out),
+        "checkpoint": rel_path_str(best_pt, PROJECT_ROOT),
+        "coco_predictions": rel_path_str(coco_out, PROJECT_ROOT),
+        "raw_predictions": rel_path_str(raw_out, PROJECT_ROOT),
         "system_info": get_system_info(),
     }
     save_json(summary, res_dir_p / "summary.json")

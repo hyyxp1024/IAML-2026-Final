@@ -18,7 +18,7 @@ import torch
 from PIL import Image
 from torchvision.ops import batched_nms
 
-from shared.io_utils import ensure_dir, load_json, save_json
+from shared.io_utils import ensure_dir, load_json, rel_path_str, save_json
 from task3_object_detection.src.data import VOC_CLASSES
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -49,14 +49,31 @@ def _box_iou_matrix(boxes1_xyxy: np.ndarray, boxes2_xyxy: np.ndarray) -> np.ndar
     return (inter / union).astype(np.float32)
 
 
-def _index_gt(gt_data: dict[str, Any]) -> tuple[dict[int, dict[str, Any]], dict[int, list[dict[str, Any]]]]:
+def _box_iof_matrix(boxes1_xyxy: np.ndarray, boxes2_xyxy: np.ndarray) -> np.ndarray:
+    """Compute intersection / area(boxes1) for COCO crowd/difficult ignore matching."""
+    if len(boxes1_xyxy) == 0 or len(boxes2_xyxy) == 0:
+        return np.zeros((len(boxes1_xyxy), len(boxes2_xyxy)), dtype=np.float32)
+    area1 = np.maximum(0.0, boxes1_xyxy[:, 2] - boxes1_xyxy[:, 0]) * np.maximum(0.0, boxes1_xyxy[:, 3] - boxes1_xyxy[:, 1])
+    lt = np.maximum(boxes1_xyxy[:, None, :2], boxes2_xyxy[None, :, :2])
+    rb = np.minimum(boxes1_xyxy[:, None, 2:], boxes2_xyxy[None, :, 2:])
+    wh = np.maximum(0.0, rb - lt)
+    inter = wh[:, :, 0] * wh[:, :, 1]
+    return (inter / (area1[:, None] + 1e-8)).astype(np.float32)
+
+
+def _index_gt(
+    gt_data: dict[str, Any],
+) -> tuple[dict[int, dict[str, Any]], dict[int, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
     img_map = {int(im["id"]): im for im in gt_data["images"]}
     gt_by_img: dict[int, list[dict[str, Any]]] = {int(im["id"]): [] for im in gt_data["images"]}
+    crowd_by_img: dict[int, list[dict[str, Any]]] = {int(im["id"]): [] for im in gt_data["images"]}
     for ann in gt_data["annotations"]:
+        img_id = int(ann["image_id"])
         if int(ann.get("iscrowd", 0)) == 1:
-            continue
-        gt_by_img[int(ann["image_id"])].append(ann)
-    return img_map, gt_by_img
+            crowd_by_img[img_id].append(ann)
+        else:
+            gt_by_img[img_id].append(ann)
+    return img_map, gt_by_img, crowd_by_img
 
 
 def _find_dense_overlapping_images(gt_by_img: dict[int, list[dict[str, Any]]]) -> set[int]:
@@ -86,8 +103,14 @@ def classify_detection_errors(
     preds: list[dict[str, Any]],
     conf_thresh: float = 0.25,
     img_subset: set[int] | None = None,
+    crowd_by_img: dict[int, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Classify every prediction & GT into TP, Localization, Classification, Background FP, Duplicate, and Missed GT."""
+    """Classify every prediction & GT into TP, Localization, Classification, Background FP, Duplicate, and Missed GT.
+
+    Follows VOC/COCOeval difficult/crowd ignore semantics: unmatched predictions overlapping a
+    same-class iscrowd/difficult box (IoU >= 0.5 or IoF >= 0.5) are recorded as ignored_difficult
+    rather than falsely penalized as background_fp.
+    """
     preds_by_img: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for p in preds:
         if float(p["score"]) >= conf_thresh:
@@ -98,6 +121,7 @@ def classify_detection_errors(
     counts = {
         "total_gt": 0,
         "total_preds": 0,
+        "ignored_difficult": 0,
         "tp": 0,
         "duplicate_fp": 0,
         "localization_err": 0,
@@ -109,17 +133,10 @@ def classify_detection_errors(
     target_imgs = list(img_subset) if img_subset is not None else list(gt_by_img.keys())
     for img_id in target_imgs:
         gts = gt_by_img.get(img_id, [])
+        crowds = crowd_by_img.get(img_id, []) if crowd_by_img is not None else []
         ps = sorted(preds_by_img.get(img_id, []), key=lambda x: -float(x["score"]))
         counts["total_gt"] += len(gts)
         counts["total_preds"] += len(ps)
-
-        if not gts:
-            counts["background_fp"] += len(ps)
-            continue
-
-        gt_xyxy = _xywh_to_xyxy(np.asarray([g["bbox"] for g in gts], dtype=np.float32))
-        gt_cls = np.asarray([int(g["category_id"]) for g in gts], dtype=np.int64)
-        gt_matched = np.zeros(len(gts), dtype=bool)
 
         if not ps:
             counts["missed_gt"] += len(gts)
@@ -127,6 +144,37 @@ def classify_detection_errors(
 
         p_xyxy = _xywh_to_xyxy(np.asarray([p["bbox"] for p in ps], dtype=np.float32))
         p_cls = np.asarray([int(p["category_id"]) for p in ps], dtype=np.int64)
+
+        crowd_ious: np.ndarray | None = None
+        crowd_iofs: np.ndarray | None = None
+        crowd_cls: np.ndarray | None = None
+        if crowds:
+            c_xyxy = _xywh_to_xyxy(np.asarray([c["bbox"] for c in crowds], dtype=np.float32))
+            crowd_cls = np.asarray([int(c["category_id"]) for c in crowds], dtype=np.int64)
+            crowd_ious = _box_iou_matrix(p_xyxy, c_xyxy)
+            crowd_iofs = _box_iof_matrix(p_xyxy, c_xyxy)
+
+        def _matches_difficult(pred_idx: int) -> bool:
+            if crowd_cls is None or crowd_ious is None or crowd_iofs is None:
+                return False
+            c_same = crowd_cls == p_cls[pred_idx]
+            if not np.any(c_same):
+                return False
+            best_c_iou = float(crowd_ious[pred_idx, c_same].max())
+            best_c_iof = float(crowd_iofs[pred_idx, c_same].max())
+            return best_c_iou >= 0.5 or best_c_iof >= 0.5
+
+        if not gts:
+            for i in range(len(ps)):
+                if _matches_difficult(i):
+                    counts["ignored_difficult"] += 1
+                else:
+                    counts["background_fp"] += 1
+            continue
+
+        gt_xyxy = _xywh_to_xyxy(np.asarray([g["bbox"] for g in gts], dtype=np.float32))
+        gt_cls = np.asarray([int(g["category_id"]) for g in gts], dtype=np.int64)
+        gt_matched = np.zeros(len(gts), dtype=bool)
         ious = _box_iou_matrix(p_xyxy, gt_xyxy)
 
         for i in range(len(ps)):
@@ -141,6 +189,11 @@ def classify_detection_errors(
                     counts["tp"] += 1
                 else:
                     counts["duplicate_fp"] += 1
+                continue
+
+            # Ignore detections matching difficult/crowd GT objects per VOC/COCOeval convention
+            if _matches_difficult(i):
+                counts["ignored_difficult"] += 1
                 continue
 
             # Check if overlaps another class strongly (classification error)
@@ -160,12 +213,14 @@ def classify_detection_errors(
         counts["missed_gt"] += int((~gt_matched).sum())
 
     tp = counts["tp"]
-    prec = tp / max(1, counts["total_preds"])
+    effective_preds = max(0, counts["total_preds"] - counts["ignored_difficult"])
+    prec = tp / max(1, effective_preds)
     rec = tp / max(1, counts["total_gt"])
     f1 = 2.0 * prec * rec / max(1e-8, prec + rec)
-    total_fp = max(1, counts["total_preds"] - tp)
+    total_fp = max(1, effective_preds - tp)
     return {
         **counts,
+        "effective_preds": effective_preds,
         "conf_thresh": conf_thresh,
         "num_images": len(target_imgs),
         "precision": round(100.0 * prec, 3),
@@ -187,6 +242,7 @@ def run_nms_sweep(
     dense_ids: set[int],
     iou_thresholds: list[float] | None = None,
     conf_thresholds: list[float] | None = None,
+    crowd_by_img: dict[int, list[dict[str, Any]]] | None = None,
 ) -> list[dict[str, Any]]:
     """Apply exact per-image batched_nms across (iou_thresh, conf_thresh) grid on full & dense subsets."""
     iou_thresholds = iou_thresholds or [0.3, 0.45, 0.6, 0.75]
@@ -222,8 +278,12 @@ def run_nms_sweep(
                     }
                 )
         for conf_th in conf_thresholds:
-            full_stats = classify_detection_errors(gt_by_img, nms_filtered, conf_thresh=conf_th, img_subset=None)
-            dense_stats = classify_detection_errors(gt_by_img, nms_filtered, conf_thresh=conf_th, img_subset=dense_ids)
+            full_stats = classify_detection_errors(
+                gt_by_img, nms_filtered, conf_thresh=conf_th, img_subset=None, crowd_by_img=crowd_by_img
+            )
+            dense_stats = classify_detection_errors(
+                gt_by_img, nms_filtered, conf_thresh=conf_th, img_subset=dense_ids, crowd_by_img=crowd_by_img
+            )
             sweep_rows.append(
                 {
                     "nms_iou": iou_th,
@@ -300,7 +360,7 @@ def analyze_detr_queries(query_npz: Path, conf_thresh: float = 0.5) -> dict[str,
         "num_images": int(n_imgs),
         "num_queries": int(n_queries),
         "conf_thresh": conf_thresh,
-        "query_stats_npz": str(query_npz),
+        "query_stats_npz": rel_path_str(query_npz, PROJECT_ROOT),
         "avg_active_queries_per_img": round(float(active_per_img.mean()), 3),
         "score_histogram": {
             "bin_edges": [round(float(x), 3) for x in hist_edges],
@@ -420,7 +480,7 @@ def select_qualitative_scenes(
 
     ensure_dir(out_npz.parent)
     np.savez_compressed(out_npz, **npz_imgs)
-    return {"conf_thresh": conf_thresh, "scene_cases_npz": str(out_npz), "cases": cases}
+    return {"conf_thresh": conf_thresh, "scene_cases_npz": rel_path_str(out_npz, PROJECT_ROOT), "cases": cases}
 
 
 def run_error_and_mechanism_analysis(
@@ -433,14 +493,14 @@ def run_error_and_mechanism_analysis(
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
     gt_data = load_json(test_coco)
-    img_map, gt_by_img = _index_gt(gt_data)
+    img_map, gt_by_img, crowd_by_img = _index_gt(gt_data)
     dense_ids = _find_dense_overlapping_images(gt_by_img)
     print(f"[Task3 Analysis] Loaded {len(img_map)} test images ({len(dense_ids)} dense/overlapping subset)")
 
     pred_root = Path(pred_dir)
     res_root = ensure_dir(results_dir)
 
-    # 1. Four-type error taxonomy across all available models
+    # 1. Four-type error taxonomy across all available models (properly ignoring VOC difficult/crowd boxes)
     model_preds: dict[str, list[dict[str, Any]]] = {}
     error_taxonomy: dict[str, Any] = {}
     for m in ["faster_rcnn", "yolov8s", "detr"]:
@@ -450,15 +510,17 @@ def run_error_and_mechanism_analysis(
         preds = load_json(p_file)
         model_preds[m] = preds
         error_taxonomy[m] = {
-            "conf_0p25": classify_detection_errors(gt_by_img, preds, conf_thresh=0.25),
-            "conf_0p50": classify_detection_errors(gt_by_img, preds, conf_thresh=0.50),
-            "dense_conf_0p25": classify_detection_errors(gt_by_img, preds, conf_thresh=0.25, img_subset=dense_ids),
+            "conf_0p25": classify_detection_errors(gt_by_img, preds, conf_thresh=0.25, crowd_by_img=crowd_by_img),
+            "conf_0p50": classify_detection_errors(gt_by_img, preds, conf_thresh=0.50, crowd_by_img=crowd_by_img),
+            "dense_conf_0p25": classify_detection_errors(
+                gt_by_img, preds, conf_thresh=0.25, img_subset=dense_ids, crowd_by_img=crowd_by_img
+            ),
         }
         s25 = error_taxonomy[m]["conf_0p25"]
         print(
             f"  {m:12s} @0.25 | P={s25['precision']:5.2f}% R={s25['recall']:5.2f}% | "
             f"Loc={s25['localization_err']} Cls={s25['classification_err']} Bg={s25['background_fp']} "
-            f"Dup={s25['duplicate_fp']} Miss={s25['missed_gt']}"
+            f"Dup={s25['duplicate_fp']} IgnDiff={s25['ignored_difficult']} Miss={s25['missed_gt']}"
         )
     save_json({"dense_subset_count": len(dense_ids), "models": error_taxonomy}, res_root / "error_analysis.json")
 
@@ -468,7 +530,7 @@ def run_error_and_mechanism_analysis(
         raw_file = pred_root / f"{m}_test_raw.json"
         if raw_file.is_file():
             print(f"[Task3 Analysis] Running NMS IoU x conf grid sweep for {m} ...")
-            nms_out["models"][m] = run_nms_sweep(gt_by_img, load_json(raw_file), dense_ids)
+            nms_out["models"][m] = run_nms_sweep(gt_by_img, load_json(raw_file), dense_ids, crowd_by_img=crowd_by_img)
     save_json(nms_out, res_root / "nms_sweep.json")
 
     # 3. DETR Object Queries spatial & confidence analysis

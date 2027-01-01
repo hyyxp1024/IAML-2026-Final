@@ -16,7 +16,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from shared.io_utils import ensure_dir, load_json, save_csv, save_json
+from shared.io_utils import ensure_dir, load_json, rel_path_str, save_csv, save_json
 from shared.seed import get_system_info, make_generator, seed_worker, set_seed
 from task4_seg_keypoint.src.data import CocoPersonSegDataset, IMAGENET_MEAN, IMAGENET_STD
 from task4_seg_keypoint.src.seg_models import apply_densecrf_postprocess, build_seg_model
@@ -56,19 +56,20 @@ def compute_boundary_f1(pred_bin: np.ndarray, gt_bin: np.ndarray, tol_px: int = 
 
 
 def compute_seg_metrics_from_masks(preds: list[np.ndarray], gts: list[np.ndarray], tol_px: int = 3) -> dict[str, float]:
-    """Compute dataset-level mIoU (bg+fg), Person IoU, Dice, and mean Boundary F1."""
+    """Compute dataset-level mIoU (bg+fg), Person IoU, Dice, and mean Boundary F1 (respecting ignore=255)."""
     inter_fg = union_fg = 0
     inter_bg = union_bg = 0
     tp_sum = fp_sum = fn_sum = 0
     bf1_list: list[float] = []
 
     for pred, gt in zip(preds, gts):
-        p = pred > 0
-        g = gt > 0
+        valid = gt != 255
+        p = (pred > 0) & valid
+        g = (gt == 1) & valid
         tp = int((p & g).sum())
-        fp = int((p & ~g).sum())
-        fn = int((~p & g).sum())
-        tn = int((~p & ~g).sum())
+        fp = int((p & (~g) & valid).sum())
+        fn = int(((~p) & g & valid).sum())
+        tn = int(((~p) & (~g) & valid).sum())
 
         inter_fg += tp
         union_fg += tp + fp + fn
@@ -94,13 +95,50 @@ def compute_seg_metrics_from_masks(preds: list[np.ndarray], gts: list[np.ndarray
 
 
 def _dice_ce_loss(logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-    ce = F.cross_entropy(logits, targets)
-    probs_fg = F.softmax(logits.float(), dim=1)[:, 1]
-    tgt_fg = (targets == 1).float()
+    ce = F.cross_entropy(logits, targets, ignore_index=255)
+    valid = (targets != 255).float()
+    probs_fg = F.softmax(logits.float(), dim=1)[:, 1] * valid
+    tgt_fg = (targets == 1).float() * valid
     inter = (probs_fg * tgt_fg).sum(dim=(1, 2))
     denom = probs_fg.sum(dim=(1, 2)) + tgt_fg.sum(dim=(1, 2)) + 1e-6
     dice_loss = 1.0 - (2.0 * inter / denom).mean()
     return ce + dice_loss
+
+
+@torch.inference_mode()
+def measure_bs1_inference_ms(
+    model: nn.Module,
+    img_size: int,
+    device: torch.device,
+    use_amp: bool = True,
+    warmup: int = 10,
+    iters: int = 50,
+) -> float:
+    """Measure fair batch_size=1 single-image GPU/CPU inference latency matching SAM's BS=1 timing."""
+    model.eval()
+    amp_enabled = use_amp and device.type == "cuda"
+    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    x = torch.randn(1, 3, img_size, img_size, device=device)
+    for _ in range(warmup):
+        with torch.amp.autocast(device_type=device.type, enabled=amp_enabled, dtype=amp_dtype):
+            _ = model(x)
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+    ms_list: list[float] = []
+    for _ in range(iters):
+        if device.type == "cuda":
+            s, e = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+            s.record()
+            with torch.amp.autocast(device_type="cuda", enabled=amp_enabled, dtype=amp_dtype):
+                _ = model(x)
+            e.record()
+            torch.cuda.synchronize(device)
+            ms_list.append(float(s.elapsed_time(e)))
+        else:
+            t0 = time.perf_counter()
+            _ = model(x)
+            ms_list.append((time.perf_counter() - t0) * 1000.0)
+    return round(float(statistics.mean(ms_list)), 3)
 
 
 def _denorm_rgb(img_chw: torch.Tensor) -> np.ndarray:
@@ -159,7 +197,8 @@ def evaluate_seg_model(
                 crf_preds.append(c_mask)
 
     base_metrics = compute_seg_metrics_from_masks(preds, gts)
-    base_metrics["inference_ms_per_img"] = round(float(statistics.mean(lat_ms_per_img)), 3)
+    base_metrics["batched_ms_per_img"] = round(float(statistics.mean(lat_ms_per_img)), 3)
+    base_metrics["inference_ms_per_img"] = base_metrics["batched_ms_per_img"]
 
     crf_metrics: dict[str, Any] | None = None
     if run_densecrf and crf_preds:
@@ -194,6 +233,7 @@ def train_and_eval_seg_run(
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp_enabled = device.type == "cuda"
     amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    need_scaler = amp_enabled and amp_dtype == torch.float16
 
     manifest = load_json(split_path)
     images_root = Path(data_root) / "images"
@@ -221,6 +261,7 @@ def train_and_eval_seg_run(
     model, meta = build_seg_model(arch=arch, num_classes=2, atrous_rates=atrous_rates, pretrained=not smoke_test)
     model = model.to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    scaler = torch.amp.GradScaler("cuda", enabled=need_scaler)
     run_epochs = 1 if smoke_test else epochs
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, run_epochs), eta_min=lr * 0.05)
 
@@ -248,8 +289,13 @@ def train_and_eval_seg_run(
             with torch.amp.autocast(device_type=device.type, enabled=amp_enabled, dtype=amp_dtype):
                 logits = model(imgs)
                 loss = _dice_ce_loss(logits, masks)
-            loss.backward()
-            optimizer.step()
+            if need_scaler:
+                scaler.scale(loss).backward()
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                loss.backward()
+                optimizer.step()
             loss_sum += float(loss.item())
             n_steps += 1
         scheduler.step()
@@ -284,6 +330,13 @@ def train_and_eval_seg_run(
     final_m, crf_m, val_preds = evaluate_seg_model(
         model, val_loader, device, use_amp=True, run_densecrf=run_densecrf, max_batches=2 if smoke_test else 0
     )
+    bs1_ms = measure_bs1_inference_ms(
+        model, img_size=img_size, device=device, use_amp=True, warmup=3 if smoke_test else 15, iters=10 if smoke_test else 50
+    )
+    final_m["bs1_inference_ms_per_img"] = bs1_ms
+    final_m["inference_ms_per_img"] = bs1_ms
+    if crf_m is not None:
+        crf_m["total_ms_per_img"] = round(bs1_ms + crf_m["crf_extra_ms_per_img"], 3)
 
     summary: dict[str, Any] = {
         "run_name": run_name,
@@ -293,7 +346,7 @@ def train_and_eval_seg_run(
         "total_train_time_sec": round(time.perf_counter() - t0, 2),
         "metrics": final_m,
         "densecrf_metrics": crf_m,
-        "checkpoint": str(best_ckpt),
+        "checkpoint": rel_path_str(best_ckpt, PROJECT_ROOT),
     }
     save_json(summary, run_res_dir / "summary.json")
     print(f"[Task4 Seg] Finished {run_name} | mIoU={final_m['mIoU']:.2f}% Dice={final_m['dice']:.2f}% BF1={final_m['boundary_f1']:.2f}%")
@@ -328,12 +381,31 @@ def run_all_seg_experiments(
     saved_preds: dict[str, list[np.ndarray]] = {}
     res_root = ensure_dir(results_dir)
 
+    manifest = load_json(split_path)
+    val_ds_ex = CocoPersonSegDataset(manifest["val"], Path(data_root) / "images", img_size=256, is_train=False)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
     for sp in specs:
         rname = sp["run_name"]
         sum_file = res_root / rname / "summary.json"
-        if skip_existing and sum_file.is_file() and (Path(ckpt_dir) / rname / "best.pt").is_file():
-            print(f"[Task4 Seg] Skipping completed run: {rname}")
+        ckpt_file = Path(ckpt_dir) / rname / "best.pt"
+        if skip_existing and sum_file.is_file() and ckpt_file.is_file():
+            print(f"[Task4 Seg] Skipping completed run: {rname} (reloading 6 val examples)")
             all_summaries[rname] = load_json(sum_file)
+            ckpt = torch.load(ckpt_file, map_location=device, weights_only=True)
+            m_ex, _ = build_seg_model(
+                arch=sp["arch"], num_classes=2, atrous_rates=sp["atrous_rates"], pretrained=False
+            )
+            m_ex.load_state_dict(ckpt["state_dict"])
+            m_ex = m_ex.to(device).eval()
+            ex_preds: list[np.ndarray] = []
+            with torch.inference_mode():
+                for i in range(min(6, len(val_ds_ex))):
+                    im_t, _ = val_ds_ex[i]
+                    logits = m_ex(im_t.unsqueeze(0).to(device))
+                    ex_preds.append(logits.argmax(dim=1).squeeze(0).cpu().numpy().astype(np.uint8))
+            saved_preds[rname] = ex_preds
+            del m_ex
             continue
         summary, preds = train_and_eval_seg_run(
             run_name=rname,
@@ -355,19 +427,22 @@ def run_all_seg_experiments(
         saved_preds[rname] = preds
 
     # Export 6 visual validation examples (RGB, GT mask, and each model's predicted mask)
-    manifest = load_json(split_path)
-    val_ds = CocoPersonSegDataset(manifest["val"], Path(data_root) / "images", img_size=256, is_train=False)
-    n_ex = min(6, len(val_ds), *(len(v) for v in saved_preds.values())) if saved_preds else 0
+    n_ex = min(6, len(val_ds_ex), *(len(v) for v in saved_preds.values())) if saved_preds else 0
     if n_ex > 0:
-        ex_rgb = np.stack([_denorm_rgb(val_ds[i][0]) for i in range(n_ex)], axis=0)
-        ex_gt = np.stack([val_ds[i][1].numpy().astype(np.uint8) for i in range(n_ex)], axis=0)
+        ex_rgb = np.stack([_denorm_rgb(val_ds_ex[i][0]) for i in range(n_ex)], axis=0)
+        ex_gt = np.stack([val_ds_ex[i][1].numpy().astype(np.uint8) for i in range(n_ex)], axis=0)
         npz_dict: dict[str, Any] = {"rgb_uint8": ex_rgb, "gt_mask": ex_gt}
         for rname, plist in saved_preds.items():
             npz_dict[f"pred_{rname}"] = np.stack(plist[:n_ex], axis=0).astype(np.uint8)
         ensure_dir(Path(examples_npz).parent)
         np.savez_compressed(examples_npz, **npz_dict)
 
-    payload = {"system_info": get_system_info(), "seed": seed, "examples_npz": str(examples_npz), "models": all_summaries}
+    payload = {
+        "system_info": get_system_info(),
+        "seed": seed,
+        "examples_npz": rel_path_str(examples_npz, PROJECT_ROOT),
+        "models": all_summaries,
+    }
     save_json(payload, res_root / "seg_results.json")
     return payload
 

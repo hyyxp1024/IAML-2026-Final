@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader
 from torchvision import datasets
 
-from shared.io_utils import ensure_dir, load_json, save_csv, save_json
+from shared.io_utils import ensure_dir, load_json, rel_path_str, save_csv, save_json
 from shared.seed import get_system_info, set_seed
 from task2_ssl_anomaly.src.data import (
     build_eval_transform,
@@ -35,6 +35,7 @@ from task2_ssl_anomaly.src.models import (
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_ROOT = PROJECT_ROOT / "data" / "stl10"
+DEFAULT_UNLABELED_SPLIT = PROJECT_ROOT / "task2_ssl_anomaly" / "splits" / "stl10_unlabeled_30k_seed42.json"
 DEFAULT_LABELED_SPLIT = PROJECT_ROOT / "task2_ssl_anomaly" / "splits" / "stl10_labeled_splits_seed42.json"
 DEFAULT_CKPT_DIR = PROJECT_ROOT / "outputs" / "task2" / "checkpoints"
 DEFAULT_FEAT_CACHE = PROJECT_ROOT / "outputs" / "task2" / "features"
@@ -100,8 +101,15 @@ def extract_features_for_encoder(
     return out
 
 
-def extract_pca_features(data_root: Path, n_components: int = 128, seed: int = 42, max_samples: int = 0) -> dict[str, np.ndarray]:
-    """Classical PCA baseline (fit on STL-10 train pixels downsampled to 32x32 RGB)."""
+def extract_pca_features(
+    data_root: Path,
+    unlabeled_split_path: Path | None = None,
+    n_components: int = 128,
+    seed: int = 42,
+    max_fit_samples: int = 10000,
+    max_samples: int = 0,
+) -> dict[str, np.ndarray]:
+    """Classical PCA baseline fit strictly on unlabeled STL-10 pixels (32x32 RGB) to match SSL protocol."""
     tf = build_eval_transform(img_size=32, normalize="none")
     train_ds = datasets.STL10(root=str(data_root.resolve()), split="train", download=False, transform=tf)
     test_ds = datasets.STL10(root=str(data_root.resolve()), split="test", download=False, transform=tf)
@@ -114,9 +122,20 @@ def extract_pca_features(data_root: Path, n_components: int = 128, seed: int = 4
     x_te = np.stack([test_ds[i][0].numpy().reshape(-1) for i in range(n_te)], axis=0)
     y_te = np.array([int(test_ds[i][1]) for i in range(n_te)], dtype=np.int64)
 
-    k_comp = min(n_components, x_tr.shape[0] - 1, x_tr.shape[1])
+    if unlabeled_split_path is not None and unlabeled_split_path.is_file():
+        unlab_ds = datasets.STL10(root=str(data_root.resolve()), split="unlabeled", download=False, transform=tf)
+        u_indices = load_json(unlabeled_split_path)["indices"]
+        n_fit = min(len(u_indices), max_fit_samples if max_samples <= 0 else min(max_samples, max_fit_samples))
+        rng = np.random.default_rng(seed)
+        fit_idx = sorted(int(i) for i in rng.choice(u_indices, size=n_fit, replace=False))
+        x_fit = np.stack([unlab_ds[i][0].numpy().reshape(-1) for i in fit_idx], axis=0)
+    else:
+        x_fit = x_tr
+
+    k_comp = min(n_components, x_fit.shape[0] - 1, x_fit.shape[1])
     pca = PCA(n_components=k_comp, random_state=seed)
-    f_tr = pca.fit_transform(x_tr).astype(np.float32)
+    pca.fit(x_fit)
+    f_tr = pca.transform(x_tr).astype(np.float32)
     f_te = pca.transform(x_te).astype(np.float32)
     return {"train_features": f_tr, "train_labels": y_tr, "test_features": f_te, "test_labels": y_te}
 
@@ -198,11 +217,16 @@ def train_supervised_scratch_baseline(
     seed: int = 42,
     max_steps_per_epoch: int = 0,
 ) -> dict[str, Any]:
-    """Train identical ResNet-18 96x96 backbone from scratch on shot*10 labeled samples."""
+    """Train identical ResNet-18 96x96 backbone from scratch on shot*10 labeled samples.
+
+    Evaluates strictly ONCE on test_loader after the final epoch (no mid-training test peeking
+    or test-set checkpoint selection) to match frozen-encoder downstream evaluation fairly.
+    """
     set_seed(seed, deterministic=False)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp_enabled = device.type == "cuda"
     amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    need_scaler = amp_enabled and amp_dtype == torch.float16
 
     train_loader, test_loader = load_stl10_labeled_loaders(
         data_root=data_root,
@@ -218,11 +242,11 @@ def train_supervised_scratch_baseline(
     model = SupervisedResNet18(num_classes=10).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.05)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs))
+    scaler = torch.amp.GradScaler("cuda", enabled=need_scaler)
     criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
 
     t0 = time.perf_counter()
-    best_acc = 0.0
-    for epoch in range(1, epochs + 1):
+    for _epoch in range(1, epochs + 1):
         model.train()
         for step, (x, y) in enumerate(train_loader):
             if max_steps_per_epoch > 0 and step >= max_steps_per_epoch:
@@ -232,33 +256,38 @@ def train_supervised_scratch_baseline(
             optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast(device_type=device.type, enabled=amp_enabled, dtype=amp_dtype):
                 loss = criterion(model(x), y)
-            loss.backward()
-            optimizer.step()
+            if need_scaler:
+                scaler.scale(loss).backward()
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                loss.backward()
+                optimizer.step()
         scheduler.step()
 
-        if epoch == epochs or epoch % 20 == 0:
-            model.eval()
-            correct = 0
-            total = 0
-            with torch.inference_mode():
-                for step, (x, y) in enumerate(test_loader):
-                    if max_steps_per_epoch > 0 and step >= max_steps_per_epoch:
-                        break
-                    x = x.to(device, non_blocking=True)
-                    y = y.to(device, non_blocking=True)
-                    with torch.amp.autocast(device_type=device.type, enabled=amp_enabled, dtype=amp_dtype):
-                        pred = model(x).argmax(dim=1)
-                    correct += int((pred == y).sum().item())
-                    total += y.size(0)
-            acc = 100.0 * correct / max(1, total)
-            best_acc = max(best_acc, acc)
+    # Single final-epoch evaluation on test set (zero test peeking)
+    model.eval()
+    correct = 0
+    total = 0
+    with torch.inference_mode():
+        for step, (x, y) in enumerate(test_loader):
+            if max_steps_per_epoch > 0 and step >= max_steps_per_epoch:
+                break
+            x = x.to(device, non_blocking=True)
+            y = y.to(device, non_blocking=True)
+            with torch.amp.autocast(device_type=device.type, enabled=amp_enabled, dtype=amp_dtype):
+                pred = model(x).argmax(dim=1)
+            correct += int((pred == y).sum().item())
+            total += y.size(0)
+    final_acc = 100.0 * correct / max(1, total)
 
     return {
         "encoder": "supervised_scratch_resnet18",
         "shot_per_class": shot,
         "num_train": shot * 10,
         "epochs": epochs,
-        "supervised_test_acc": round(best_acc, 4),
+        "eval_protocol": "final_epoch_only_no_test_peeking",
+        "supervised_test_acc": round(final_acc, 4),
         "train_time_sec": round(time.perf_counter() - t0, 2),
     }
 
@@ -271,6 +300,7 @@ def run_downstream_eval(
     shots: list[int] | None = None,
     supervised_epochs: int = 80,
     data_root: str | Path = DEFAULT_DATA_ROOT,
+    unlabeled_split_path: str | Path = DEFAULT_UNLABELED_SPLIT,
     labeled_split_path: str | Path = DEFAULT_LABELED_SPLIT,
     checkpoint_dir: str | Path = DEFAULT_CKPT_DIR,
     feat_cache_dir: str | Path = DEFAULT_FEAT_CACHE,
@@ -342,10 +372,17 @@ def run_downstream_eval(
             encoder_feature_files[pre_name] = npz_path
             del model
 
-    # 3. PCA classical baseline
+    # 3. PCA classical baseline (fit strictly on unlabeled STL-10 split)
     if include_pca:
-        print("[Downstream] Computing PCA-128 baseline features ...")
-        feats = extract_pca_features(data_root_p, n_components=128, seed=seed, max_samples=500 if smoke_test else 0)
+        print("[Downstream] Computing PCA-128 baseline features (fit on unlabeled split) ...")
+        unlab_p = Path(unlabeled_split_path) if unlabeled_split_path else None
+        feats = extract_pca_features(
+            data_root_p,
+            unlabeled_split_path=unlab_p,
+            n_components=128,
+            seed=seed,
+            max_samples=500 if smoke_test else 0,
+        )
         npz_path = cache_root / "pca_128_features.npz"
         np.savez_compressed(npz_path, **feats)
         encoder_feature_files["pca_128"] = npz_path
@@ -408,7 +445,7 @@ def run_downstream_eval(
         "system_info": get_system_info(),
         "seed": seed,
         "shots": shots,
-        "feature_cache_dir": str(cache_root),
+        "feature_cache_dir": rel_path_str(cache_root, PROJECT_ROOT),
         "frozen_encoder_results": rows,
         "supervised_scratch_results": sup_rows,
     }
@@ -430,6 +467,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--shots", nargs="+", type=int, default=[10, 50, 500])
     p.add_argument("--supervised-epochs", type=int, default=80)
     p.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT))
+    p.add_argument("--unlabeled-split-path", type=str, default=str(DEFAULT_UNLABELED_SPLIT))
     p.add_argument("--labeled-split-path", type=str, default=str(DEFAULT_LABELED_SPLIT))
     p.add_argument("--checkpoint-dir", type=str, default=str(DEFAULT_CKPT_DIR))
     p.add_argument("--feat-cache-dir", type=str, default=str(DEFAULT_FEAT_CACHE))
@@ -451,6 +489,7 @@ if __name__ == "__main__":
         shots=a.shots,
         supervised_epochs=a.supervised_epochs,
         data_root=a.data_root,
+        unlabeled_split_path=a.unlabeled_split_path,
         labeled_split_path=a.labeled_split_path,
         checkpoint_dir=a.checkpoint_dir,
         feat_cache_dir=a.feat_cache_dir,

@@ -40,10 +40,10 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 ## 随机种子与数据划分说明
 
 - 全局统一默认随机种子：`seed = 42`（通过 `shared/seed.py` 固定 `PYTHONHASHSEED`、`random`、`numpy`、`torch`、`torch.cuda` 及 `DataLoader` worker）。
-- **Task 1**：`StratifiedShuffleSplit(train_size=0.2, random_state=42)` 从 Imagenette-320px 训练集（9,469 张）分层抽取 20%（1,893 张），固定清单位于 `task1_cls_robustness/splits/imagenette_20pct_seed42.json`。
-- **Task 2**：默认从 STL-10 无标签集（100,000 张）固定抽样 30,000 张（支持 `--unlabeled-size` 调整），并从有标签训练集构建嵌套式每类 10 / 50 / 500 张分层划分，保存至 `task2_ssl_anomaly/splits/`。
-- **Task 3**：使用 PASCAL VOC 2007 官方 `trainval`（5,011 张）与 `test`（4,952 张），统一转换为 COCO JSON 格式供三类检测器对齐评测。
-- **Task 4**：从 COCO 2017 `instances_*.json` 与 `person_keypoints_*.json` 筛选同时具备有效人物分割掩码、非 crowd、面积 ≥ 1024 px² 且至少 8 个可见关键点的图像，固定 `seed=42` 抽取 2,000 训练 + 500 验证（仅按清单选择性下载这 2,500 张图像，约 400 MB），清单保存至 `task4_seg_keypoint/splits/coco_person_2000_500_seed42.json`。
+- **Task 1**：`StratifiedShuffleSplit(train_size=0.2, random_state=42)` 从 Imagenette-320px 训练集（9,469 张）分层抽取 20%（1,893 张），固定清单位于 `task1_cls_robustness/splits/imagenette_20pct_seed42.json`；另提供 `src/audit_overlap.py` 对官方 val 中 3,791 张 ImageNet-1k 训练集重叠图与 134 张未见 `ILSVRC2012_val_*` 图做分层审计。
+- **Task 2**：默认从 STL-10 无标签集（100,000 张）固定抽样 30,000 张（支持 `--unlabeled-size` 调整），PCA 基线同样仅在无标签子集拟合；从有标签训练集构建嵌套式每类 10 / 50 / 500 张分层划分保存至 `task2_ssl_anomaly/splits/`，监督从头基线严格仅在最后一轮单次评测 test，VAE 异常检测 Z-score 仅使用正常类训练集统计量。
+- **Task 3**：从 PASCAL VOC 2007 官方 `trainval`（5,011 张）按最稀有类别分层固定切出 90% `train` / 10% `val`（`task3_object_detection/splits/voc2007_train_val_seed42.json`），YOLOv8s、Faster R-CNN、DETR 三者统一按 `val` mAP 选模，官方 `test`（4,952 张）仅在最终统一评测一次。
+- **Task 4**：从 COCO 2017 `instances_*.json` 与 `person_keypoints_*.json` 筛选不含 crowd 人物、且至少包含 1 个有效掩码 + 面积 ≥ 1024 px² + 至少 8 个可见关键点人物的图像（`seed=42` 抽取 2,000 训练 + 500 验证），清单 `task4_seg_keypoint/splits/coco_person_2000_500_seed42.json` 严格区分 `kp_persons`（单人关键点任务）与 `seg_persons`（同图全部非 crowd 人物，供语义分割 GT 与 SAM 提示对齐使用）。
 
 ---
 
@@ -53,7 +53,7 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 ```powershell
 .\task1_cls_robustness\scripts\run_all.ps1
 ```
-- 轻量结果（`task1_cls_robustness/results/`）：`all_runs_summary.{json,csv}`、`runs/<name>/{config.json,history.csv,summary.json}`、`benchmark.json`、`robustness.json`、`explain_summary.json`
+- 轻量结果（`task1_cls_robustness/results/`）：`all_runs_summary.{json,csv}`、`runs/<name>/{config.json,history.csv,summary.json}`、`benchmark.json`、`robustness.json`、`explain_summary.json`、`overlap_audit.json`
 - 绘图数组（`outputs/task1/`）：`explain/explain_maps.npz`、`robustness/perturbation_examples.npz`
 
 ### Task 2（自监督学习与异常检测）

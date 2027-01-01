@@ -14,7 +14,7 @@ import torch.nn as nn
 from timm.data import Mixup
 from timm.loss import SoftTargetCrossEntropy
 
-from shared.io_utils import ensure_dir, save_csv, save_json
+from shared.io_utils import ensure_dir, rel_path_str, save_csv, save_json
 from shared.seed import get_system_info, set_seed
 from task1_cls_robustness.src.data import IMAGENETTE_DIR_NAME, build_dataloaders
 from task1_cls_robustness.src.models import build_model, build_optimizer_param_groups
@@ -423,7 +423,7 @@ def run_training(cfg: TrainConfig) -> dict[str, Any]:
         "avg_epoch_time_sec": round(total_time_sec / max(1, len(history)), 3),
         "peak_train_vram_mb": history[-1]["peak_vram_mb"],
         "params_total": model_meta["params_total"],
-        "best_checkpoint": str(best_ckpt_path),
+        "best_checkpoint": rel_path_str(best_ckpt_path, PROJECT_ROOT),
     }
     save_json(summary, run_results_dir / "summary.json")
     print(

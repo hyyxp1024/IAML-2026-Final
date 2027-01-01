@@ -45,8 +45,12 @@ def main() -> None:
         overwrite=args.overwrite,
     )
     print(
-        f"[Task4 Prepare] Ready: train={manifest['num_train_images']} imgs ({manifest['num_train_persons']} persons) "
-        f"| val={manifest['num_val_images']} imgs ({manifest['num_val_persons']} persons) -> {args.split_path}"
+        f"[Task4 Prepare] Ready: train={manifest['num_train_images']} imgs "
+        f"(kp_persons={manifest.get('num_train_kp_persons', manifest.get('num_train_persons'))}, "
+        f"seg_persons={manifest.get('num_train_seg_persons', manifest.get('num_train_persons'))}) "
+        f"| val={manifest['num_val_images']} imgs "
+        f"(kp_persons={manifest.get('num_val_kp_persons', manifest.get('num_val_persons'))}, "
+        f"seg_persons={manifest.get('num_val_seg_persons', manifest.get('num_val_persons'))}) -> {args.split_path}"
     )
 
 

@@ -22,7 +22,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from shared.io_utils import ensure_dir, save_json
+from shared.io_utils import ensure_dir, rel_path_str, save_json
 from shared.seed import get_system_info, set_seed
 from task1_cls_robustness.src.data import (
     IMAGENET_MEAN,
@@ -473,7 +473,7 @@ def run_explain(
         "cnn_run": cnn_run,
         "vit_run": vit_run,
         "seed": seed,
-        "maps_npz": str(maps_npz),
+        "maps_npz": rel_path_str(maps_npz, PROJECT_ROOT),
         "class_names": class_names,
         "agreement": agreement,
         "per_class_accuracy": per_class_acc,

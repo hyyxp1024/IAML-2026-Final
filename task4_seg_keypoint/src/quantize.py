@@ -175,7 +175,7 @@ def quantize_keypoint_model(
         x32 = torch.randn(1, 3, 256, 192, device=device)
         lat32, vram32 = _time_gpu_pytorch(m_gpu32, x32, warmup, iters)
 
-        preds32, gts, ws = [], [], []
+        preds32, gts, orig_gts, orig_bboxes, orig_areas, inv_mats, ws = [], [], [], [], [], [], []
         with torch.inference_mode():
             for step, b in enumerate(val_loader):
                 if max_b > 0 and step >= max_b:
@@ -183,8 +183,26 @@ def quantize_keypoint_model(
                 hm = m_gpu32(b["image"].to(device))
                 preds32.append(decode_heatmaps_argmax_offset(hm))
                 gts.append(b["coords_px"].numpy())
+                orig_gts.append(b["orig_coords_px"].numpy())
+                orig_bboxes.append(b["orig_bbox"].numpy())
+                orig_areas.append(b["orig_area"].numpy())
+                inv_mats.append(b["inv_mat"].numpy())
                 ws.append(b["weights"].numpy())
-        met32 = compute_keypoint_metrics(np.concatenate(preds32), np.concatenate(gts), np.concatenate(ws))
+        gts_np = np.concatenate(gts)
+        orig_gts_np = np.concatenate(orig_gts)
+        orig_bboxes_np = np.concatenate(orig_bboxes)
+        orig_areas_np = np.concatenate(orig_areas)
+        inv_mats_np = np.concatenate(inv_mats)
+        ws_np = np.concatenate(ws)
+        met32 = compute_keypoint_metrics(
+            np.concatenate(preds32),
+            gts_np,
+            ws_np,
+            inv_mats=inv_mats_np,
+            orig_gt_px=orig_gts_np,
+            orig_bboxes=orig_bboxes_np,
+            orig_areas=orig_areas_np,
+        )
 
         m_gpu16 = m_gpu32.half()
         x16 = x32.half()
@@ -196,7 +214,15 @@ def quantize_keypoint_model(
                     break
                 hm = m_gpu16(b["image"].to(device).half())
                 preds16.append(decode_heatmaps_argmax_offset(hm))
-        met16 = compute_keypoint_metrics(np.concatenate(preds16), np.concatenate(gts), np.concatenate(ws))
+        met16 = compute_keypoint_metrics(
+            np.concatenate(preds16),
+            gts_np,
+            ws_np,
+            inv_mats=inv_mats_np,
+            orig_gt_px=orig_gts_np,
+            orig_bboxes=orig_bboxes_np,
+            orig_areas=orig_areas_np,
+        )
 
         out["gpu_pytorch"] = {
             "fp32": {"latency_ms": lat32, "peak_vram_mb": vram32, "PCK@0.05": met32["PCK@0.05"], "PCK@0.10": met32["PCK@0.10"], "OKS_AP": met32["OKS_AP_50_95"]},
@@ -216,7 +242,7 @@ def quantize_keypoint_model(
     ort_lat8 = _time_ort_cpu(sess8, dummy_np, warmup=3 if fast else 10, iters=10 if fast else 50)
 
     n_eval = min(16 if fast else len(val_ds), len(val_ds))
-    p_o32, p_o8, g_o, w_o = [], [], [], []
+    p_o32, p_o8, g_o, og_o, ob_o, oa_o, im_o, w_o = [], [], [], [], [], [], [], []
     for i in range(n_eval):
         item = val_ds[i]
         inp = item["image"].unsqueeze(0).numpy().astype(np.float32)
@@ -225,10 +251,24 @@ def quantize_keypoint_model(
         p_o32.append(decode_heatmaps_argmax_offset(hm32))
         p_o8.append(decode_heatmaps_argmax_offset(hm8))
         g_o.append(item["coords_px"].unsqueeze(0).numpy())
+        og_o.append(item["orig_coords_px"].unsqueeze(0).numpy())
+        ob_o.append(item["orig_bbox"].unsqueeze(0).numpy())
+        oa_o.append(item["orig_area"].unsqueeze(0).numpy())
+        im_o.append(item["inv_mat"].unsqueeze(0).numpy())
         w_o.append(item["weights"].unsqueeze(0).numpy())
 
-    m_o32 = compute_keypoint_metrics(np.concatenate(p_o32), np.concatenate(g_o), np.concatenate(w_o))
-    m_o8 = compute_keypoint_metrics(np.concatenate(p_o8), np.concatenate(g_o), np.concatenate(w_o))
+    g_o_np = np.concatenate(g_o)
+    og_o_np = np.concatenate(og_o)
+    ob_o_np = np.concatenate(ob_o)
+    oa_o_np = np.concatenate(oa_o)
+    im_o_np = np.concatenate(im_o)
+    w_o_np = np.concatenate(w_o)
+    m_o32 = compute_keypoint_metrics(
+        np.concatenate(p_o32), g_o_np, w_o_np, inv_mats=im_o_np, orig_gt_px=og_o_np, orig_bboxes=ob_o_np, orig_areas=oa_o_np
+    )
+    m_o8 = compute_keypoint_metrics(
+        np.concatenate(p_o8), g_o_np, w_o_np, inv_mats=im_o_np, orig_gt_px=og_o_np, orig_bboxes=ob_o_np, orig_areas=oa_o_np
+    )
     out["cpu_onnx"] = {
         "fp32": {"latency_ms": ort_lat32, "PCK@0.05": m_o32["PCK@0.05"], "PCK@0.10": m_o32["PCK@0.10"], "OKS_AP": m_o32["OKS_AP_50_95"]},
         "int8": {"latency_ms": ort_lat8, "PCK@0.05": m_o8["PCK@0.05"], "PCK@0.10": m_o8["PCK@0.10"], "OKS_AP": m_o8["OKS_AP_50_95"]},

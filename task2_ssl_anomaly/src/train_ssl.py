@@ -13,7 +13,7 @@ from typing import Any
 import torch
 import torch.nn as nn
 
-from shared.io_utils import ensure_dir, save_csv, save_json
+from shared.io_utils import ensure_dir, rel_path_str, save_csv, save_json
 from shared.seed import get_system_info, set_seed
 from task2_ssl_anomaly.src.data import (
     build_recon_transform,
@@ -57,7 +57,8 @@ def resolve_ssl_config(cfg: SSLTrainConfig) -> SSLTrainConfig:
         if cfg.method in ("vae", "ae"):
             cfg.lr = 1e-3
         else:
-            cfg.lr = 3e-4 * (cfg.batch_size / 256.0)
+            # Standard AdamW base lr for 96x96 ResNet-18 SimCLR/SimSiam at batch_size=256
+            cfg.lr = 1e-3 * (cfg.batch_size / 256.0)
     if not cfg.run_name:
         if cfg.method == "simclr":
             tau_str = str(cfg.temperature).replace(".", "p")
@@ -112,7 +113,21 @@ def run_ssl_pretrain(cfg: SSLTrainConfig) -> dict[str, Any]:
         drop_last=True,
     )
     model = model.to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+    if cfg.method == "simsiam":
+        # Per Chen & He (CVPR 2021), keep predictor LR constant while applying cosine decay to encoder+projector
+        pred_params = list(model.predictor.parameters())
+        pred_ids = {id(p) for p in pred_params}
+        enc_proj_params = [p for p in model.parameters() if id(p) not in pred_ids]
+        param_groups = [
+            {"params": enc_proj_params, "lr": cfg.lr, "fix_lr": False},
+            {"params": pred_params, "lr": cfg.lr, "fix_lr": True},
+        ]
+        optimizer = torch.optim.AdamW(param_groups, weight_decay=cfg.weight_decay)
+    else:
+        optimizer = torch.optim.AdamW(
+            [{"params": list(model.parameters()), "lr": cfg.lr, "fix_lr": False}],
+            weight_decay=cfg.weight_decay,
+        )
     scaler = torch.amp.GradScaler("cuda", enabled=need_scaler)
 
     steps_per_epoch = len(loader)
@@ -153,7 +168,7 @@ def run_ssl_pretrain(cfg: SSLTrainConfig) -> dict[str, Any]:
 
             cur_lr = _cosine_lr(global_step, total_steps, warmup_steps, cfg.lr)
             for pg in optimizer.param_groups:
-                pg["lr"] = cur_lr
+                pg["lr"] = cfg.lr if pg.get("fix_lr", False) else cur_lr
 
             optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast(device_type=device.type, enabled=amp_enabled, dtype=amp_dtype):
@@ -246,7 +261,7 @@ def run_ssl_pretrain(cfg: SSLTrainConfig) -> dict[str, Any]:
         "final_repr_std": history[-1]["repr_std"],
         "total_train_time_sec": round(total_sec, 2),
         "peak_vram_mb": history[-1]["peak_vram_mb"],
-        "checkpoint": str(ckpt_path),
+        "checkpoint": rel_path_str(ckpt_path, PROJECT_ROOT),
     }
     save_json(summary, run_res_dir / "summary.json")
     print(f"[Task2 SSL] Finished {cfg.run_name} | final_loss={summary['final_loss']:.4f} | time={total_sec:.1f}s")

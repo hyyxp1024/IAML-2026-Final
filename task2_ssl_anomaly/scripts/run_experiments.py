@@ -27,17 +27,17 @@ def build_pretrain_matrix(include_ablations: bool = True) -> list[dict[str, Any]
     runs: list[dict[str, Any]] = [
         {"run_name": "vae_z128", "method": "vae", "latent_dim": 128, "kl_weight": 1e-3, "epochs": 50, "batch_size": 256},
         {"run_name": "ae_z128", "method": "ae", "latent_dim": 128, "epochs": 50, "batch_size": 256},
-        {"run_name": "simclr_full_tau0p2_bs256", "method": "simclr", "aug_mode": "full", "temperature": 0.2, "epochs": 60, "batch_size": 256},
+        {"run_name": "simclr_full_tau0p2_bs256", "method": "simclr", "aug_mode": "full", "temperature": 0.2, "epochs": 80, "batch_size": 256},
     ]
     if include_ablations:
         runs.extend(
             [
                 # Ablation 1: augmentation strength (drop ColorJitter + Grayscale + Blur)
-                {"run_name": "simclr_weak_tau0p2_bs256", "method": "simclr", "aug_mode": "weak", "temperature": 0.2, "epochs": 60, "batch_size": 256},
+                {"run_name": "simclr_weak_tau0p2_bs256", "method": "simclr", "aug_mode": "weak", "temperature": 0.2, "epochs": 80, "batch_size": 256},
                 # Ablation 2: temperature parameter tau (0.5 vs 0.2)
-                {"run_name": "simclr_full_tau0p5_bs256", "method": "simclr", "aug_mode": "full", "temperature": 0.5, "epochs": 60, "batch_size": 256},
+                {"run_name": "simclr_full_tau0p5_bs256", "method": "simclr", "aug_mode": "full", "temperature": 0.5, "epochs": 80, "batch_size": 256},
                 # Ablation 3: negative-free SimSiam (contrastive collapse prevention comparison)
-                {"run_name": "simsiam_full_bs256", "method": "simsiam", "aug_mode": "full", "epochs": 60, "batch_size": 256},
+                {"run_name": "simsiam_full_bs256", "method": "simsiam", "aug_mode": "full", "epochs": 80, "batch_size": 256},
             ]
         )
     return runs
@@ -128,6 +128,7 @@ def main() -> None:
             include_supervised=True,
             shots=[10, 50] if args.smoke_test else [10, 50, 500],
             data_root=args.data_root,
+            unlabeled_split_path=unlabeled_split,
             labeled_split_path=labeled_split,
             checkpoint_dir=ckpt_dir,
             feat_cache_dir=feat_cache,

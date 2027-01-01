@@ -17,9 +17,10 @@ import torch
 from torch.utils.data import DataLoader
 from transformers import DetrForObjectDetection, DetrImageProcessor
 
-from shared.io_utils import ensure_dir, save_csv, save_json
+from shared.io_utils import ensure_dir, rel_path_str, save_csv, save_json
 from shared.seed import get_system_info, make_generator, seed_worker, set_seed
 from task3_object_detection.src.data import VOC_CLASSES, VOCCocoDetectionDataset
+from task3_object_detection.src.evaluate import evaluate_coco_preds_list
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_COCO_DIR = PROJECT_ROOT / "data" / "voc2007" / "coco_annotations"
@@ -54,6 +55,43 @@ class DetrCollator:
             "image_ids": [int(t["image_id"]) for t in targets],
             "orig_sizes": [t["orig_size"] for t in targets],
         }
+
+
+@torch.inference_mode()
+def _collect_detr_predictions(
+    model: DetrForObjectDetection,
+    processor: DetrImageProcessor,
+    loader: DataLoader,
+    device: torch.device,
+    max_batches: int = 0,
+) -> tuple[list[dict[str, Any]], list[int]]:
+    model.eval()
+    coco_preds: list[dict[str, Any]] = []
+    seen_ids: list[int] = []
+    for step, batch in enumerate(loader):
+        if max_batches > 0 and step >= max_batches:
+            break
+        pixel_values = batch["pixel_values"].to(device, non_blocking=True)
+        pixel_mask = batch["pixel_mask"].to(device, non_blocking=True)
+        outputs = model(pixel_values=pixel_values, pixel_mask=pixel_mask)
+        target_sizes = torch.tensor(batch["orig_sizes"], device=device, dtype=torch.long)
+        processed = processor.post_process_object_detection(outputs, threshold=0.001, target_sizes=target_sizes)
+        for res, img_id in zip(processed, batch["image_ids"]):
+            seen_ids.append(int(img_id))
+            boxes = res["boxes"].float().cpu().tolist()
+            scores = res["scores"].float().cpu().tolist()
+            labels = res["labels"].cpu().tolist()
+            for b, s, l in zip(boxes, scores, labels):
+                x1, y1, x2, y2 = b
+                coco_preds.append(
+                    {
+                        "image_id": int(img_id),
+                        "category_id": int(l) + 1,
+                        "bbox": [round(x1, 2), round(y1, 2), round(x2 - x1, 2), round(y2 - y1, 2)],
+                        "score": round(float(s), 5),
+                    }
+                )
+    return coco_preds, seen_ids
 
 
 @torch.inference_mode()
@@ -155,8 +193,13 @@ def train_detr(
         ignore_mismatched_sizes=True,
     ).to(device)
 
-    train_ds = VOCCocoDetectionDataset(coco_dir_p / "voc2007_trainval.json", hflip_prob=0.5, return_pil=True)
-    test_ds = VOCCocoDetectionDataset(coco_dir_p / "voc2007_test.json", hflip_prob=0.0, return_pil=True)
+    train_json = coco_dir_p / "voc2007_train.json"
+    val_json = coco_dir_p / "voc2007_val.json"
+    test_json = coco_dir_p / "voc2007_test.json"
+
+    train_ds = VOCCocoDetectionDataset(train_json, hflip_prob=0.5, return_pil=True)
+    val_ds = VOCCocoDetectionDataset(val_json, hflip_prob=0.0, return_pil=True)
+    test_ds = VOCCocoDetectionDataset(test_json, hflip_prob=0.0, return_pil=True)
 
     train_loader = DataLoader(
         train_ds,
@@ -166,6 +209,13 @@ def train_detr(
         collate_fn=DetrCollator(processor, is_train=True),
         worker_init_fn=seed_worker,
         generator=make_generator(seed),
+    )
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=2 if smoke_test else batch_size,
+        shuffle=False,
+        num_workers=0 if smoke_test else num_workers,
+        collate_fn=DetrCollator(processor, is_train=False),
     )
     test_loader = DataLoader(
         test_ds,
@@ -187,11 +237,16 @@ def train_detr(
     pred_dir_p = ensure_dir(pred_dir)
     res_dir_p = ensure_dir(res_dir)
 
-    print(f"\n[Task3 DETR] Training {model_id} on VOC2007 ({len(train_ds)} imgs) | epochs={run_epochs} | bs={batch_size}x{grad_accum}")
+    print(
+        f"\n[Task3 DETR] Training {model_id} on VOC2007 train={len(train_ds)} / val={len(val_ds)} "
+        f"| epochs={run_epochs} | bs={batch_size}x{grad_accum}"
+    )
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
 
     history: list[dict[str, Any]] = []
+    best_val_map = -1.0
+    best_epoch = 0
     t0_total = time.perf_counter()
     max_steps = 2 if smoke_test else 0
 
@@ -223,6 +278,13 @@ def train_detr(
             n_steps += 1
 
         scheduler.step()
+
+        # Select best checkpoint strictly on held-out val split (matching YOLOv8s & Faster R-CNN)
+        val_preds, val_img_ids = _collect_detr_predictions(
+            model, processor, val_loader, device, max_batches=2 if smoke_test else 0
+        )
+        val_m = evaluate_coco_preds_list(val_json, val_preds, img_ids=val_img_ids if smoke_test else None)
+
         ep_sec = time.perf_counter() - t_ep
         peak_vram = round(torch.cuda.max_memory_allocated(device) / (1024**2), 2) if device.type == "cuda" else 0.0
         row = {
@@ -230,17 +292,30 @@ def train_detr(
             "lr_transformer": round(optimizer.param_groups[0]["lr"], 8),
             "lr_backbone": round(optimizer.param_groups[1]["lr"], 8),
             "train_loss": round(loss_sum / max(1, n_steps), 5),
+            "val_mAP_50": val_m["mAP_50"],
+            "val_mAP_50_95": val_m["mAP_50_95"],
             "epoch_time_sec": round(ep_sec, 2),
             "peak_vram_mb": peak_vram,
         }
         history.append(row)
         save_csv(history, res_dir_p / "history.csv")
-        print(f"  Epoch {epoch:02d}/{run_epochs:02d} | lr={row['lr_transformer']:.2e} | train_loss={row['train_loss']:.4f} ({ep_sec:.1f}s)")
 
-    model.save_pretrained(ckpt_dir_p)
-    processor.save_pretrained(ckpt_dir_p)
+        is_best = val_m["mAP_50_95"] > best_val_map
+        if is_best:
+            best_val_map = val_m["mAP_50_95"]
+            best_epoch = epoch
+            model.save_pretrained(ckpt_dir_p)
+            processor.save_pretrained(ckpt_dir_p)
+        marker = " *" if is_best else ""
+        print(
+            f"  Epoch {epoch:02d}/{run_epochs:02d} | lr={row['lr_transformer']:.2e} | loss={row['train_loss']:.4f} "
+            f"| val mAP@0.5={row['val_mAP_50']:5.2f}% mAP@0.5:0.95={row['val_mAP_50_95']:5.2f}% ({ep_sec:.1f}s){marker}"
+        )
 
-    print("[Task3 DETR] Exporting VOC2007 test predictions & 100 Object Queries statistics ...")
+    # Reload best val checkpoint for single final test evaluation
+    model = DetrForObjectDetection.from_pretrained(ckpt_dir_p).to(device)
+
+    print(f"[Task3 DETR] Exporting VOC2007 test predictions & 100 Object Queries from best val epoch={best_epoch} ...")
     coco_out = pred_dir_p / "detr_test_coco.json"
     preds = export_detr_predictions_and_queries(
         model, processor, test_loader, device, coco_out=coco_out, query_npz=Path(query_npz), max_batches=2 if smoke_test else 0
@@ -251,14 +326,17 @@ def train_detr(
         "display_name": "DETR (ResNet-50)",
         "base_model": model_id,
         "epochs": run_epochs,
+        "best_epoch": best_epoch,
+        "best_val_mAP_50_95": best_val_map,
         "seed": seed,
+        "model_selection_protocol": "val_split_best_checkpoint_single_test_eval",
         "final_train_loss": history[-1]["train_loss"],
         "total_train_time_sec": round(time.perf_counter() - t0_total, 2),
         "peak_train_vram_mb": history[-1]["peak_vram_mb"],
         "num_test_predictions": len(preds),
-        "checkpoint_dir": str(ckpt_dir_p),
-        "coco_predictions": str(coco_out),
-        "query_stats_npz": str(query_npz),
+        "checkpoint_dir": rel_path_str(ckpt_dir_p, PROJECT_ROOT),
+        "coco_predictions": rel_path_str(coco_out, PROJECT_ROOT),
+        "query_stats_npz": rel_path_str(query_npz, PROJECT_ROOT),
         "system_info": get_system_info(),
     }
     save_json(summary, res_dir_p / "summary.json")
