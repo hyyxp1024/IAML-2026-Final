@@ -35,7 +35,27 @@ uv pip install --python .venv\Scripts\python.exe --index-url https://mirror.nju.
 uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 ```
 
-> 若从 HuggingFace 下载 `timm` / `transformers` 预训练权重较慢，脚本已默认在未设置时使用 `HF_ENDPOINT=https://hf-mirror.com`。
+> 若从 HuggingFace 下载 `timm` / `transformers` 预训练权重较慢，Linux `run_all.sh` 会自动探测 `huggingface.co` 连通性，不可达时自动切换 `HF_ENDPOINT=https://hf-mirror.com`（亦可手动指定 `HF_ENDPOINT`）。
+
+### 云端 Linux GPU 一键运行指引（Task 2 / 3 / 4）
+
+> Task 1 全部结果已在 `task1_cls_robustness/results/` 中完成，云端只需跑 **Task 2 / 3 / 4**，无需重跑 Task 1。
+
+```bash
+git clone https://github.com/hyyxp1024/IAML-2026-Final.git
+cd IAML-2026-Final
+# 若云端容器已预装 CUDA PyTorch>=2.5，仅安装其余依赖即可：
+pip install -r requirements.txt
+
+# 依次运行 Task 2 / 3 / 4（支持断点续跑 --skip-existing）
+./task2_ssl_anomaly/scripts/run_all.sh
+./task3_object_detection/scripts/run_all.sh
+./task4_seg_keypoint/scripts/run_all.sh
+
+# 跑完后：轻量 JSON/CSV/splits 可直接 git commit & push；
+# 如需带回画图用轻量 .npz（不含模型权重），可单独打包：
+tar -czf plot_npz_task234.tar.gz outputs/task2/*/*.npz outputs/task3/*/*.npz outputs/task4/*/*.npz
+```
 
 ## 随机种子与数据划分说明
 

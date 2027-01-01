@@ -9,6 +9,7 @@ from __future__ import annotations
 import concurrent.futures
 import math
 import shutil
+import time
 import urllib.request
 import zipfile
 from collections import defaultdict
@@ -89,29 +90,42 @@ COCO_OKS_SIGMAS = np.array(
 )
 
 
-def _download_file(url: str, dest: Path, desc: str = "") -> Path:
+def _download_file(url: str, dest: Path, desc: str = "", retries: int = 5, timeout: int = 60) -> Path:
     if dest.is_file() and dest.stat().st_size > 1024:
         return dest
     ensure_dir(dest.parent)
-    part = dest.with_suffix(dest.suffix + ".part")
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        total = int(resp.headers.get("Content-Length", 0))
-        with part.open("wb") as f, tqdm(
-            total=total if total > 0 else None,
-            unit="B",
-            unit_scale=True,
-            desc=desc or dest.name,
-            disable=(not desc),
-        ) as pbar:
-            while True:
-                chunk = resp.read(1024 * 128)
-                if not chunk:
-                    break
-                f.write(chunk)
-                pbar.update(len(chunk))
-    shutil.move(str(part), str(dest))
-    return dest
+    last_err: Exception | None = None
+    for attempt in range(1, retries + 1):
+        part = dest.with_suffix(dest.suffix + ".part")
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                total = int(resp.headers.get("Content-Length", 0))
+                with part.open("wb") as f, tqdm(
+                    total=total if total > 0 else None,
+                    unit="B",
+                    unit_scale=True,
+                    desc=desc or dest.name,
+                    disable=(not desc),
+                ) as pbar:
+                    while True:
+                        chunk = resp.read(1024 * 128)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        pbar.update(len(chunk))
+            shutil.move(str(part), str(dest))
+            return dest
+        except Exception as e:
+            last_err = e
+            if part.exists():
+                try:
+                    part.unlink()
+                except OSError:
+                    pass
+            if attempt < retries:
+                time.sleep(min(15.0, 1.5 * (2 ** (attempt - 1))))
+    raise RuntimeError(f"Failed to download {url} after {retries} attempts: {last_err}")
 
 
 def ensure_coco_annotations(data_root: Path, ann_zip: Path | None = None) -> Path:

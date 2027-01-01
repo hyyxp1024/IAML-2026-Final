@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import tarfile
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -46,57 +49,83 @@ VOC_CLASSES = [
 VOC_NAME_TO_ID_1BASED = {name: i + 1 for i, name in enumerate(VOC_CLASSES)}
 VOC_NAME_TO_ID_0BASED = {name: i for i, name in enumerate(VOC_CLASSES)}
 
-VOC2007_MIRRORS: dict[str, list[str]] = {
-    "VOCtrainval_06-Nov-2007.tar": [
-        "https://pjreddie.com/media/files/VOCtrainval_06-Nov-2007.tar",
-        "http://host.robots.ox.ac.uk/pascal/VOC/voc2007/VOCtrainval_06-Nov-2007.tar",
+VOC2007_MIRRORS: dict[str, list[tuple[str, str]]] = {
+    "trainval": [
+        ("VOCtrainval_06-Nov-2007.zip", "https://github.com/ultralytics/assets/releases/download/v0.0.0/VOCtrainval_06-Nov-2007.zip"),
+        ("VOCtrainval_06-Nov-2007.tar", "https://pjreddie.com/media/files/VOCtrainval_06-Nov-2007.tar"),
+        ("VOCtrainval_06-Nov-2007.tar", "http://host.robots.ox.ac.uk/pascal/VOC/voc2007/VOCtrainval_06-Nov-2007.tar"),
     ],
-    "VOCtest_06-Nov-2007.tar": [
-        "https://pjreddie.com/media/files/VOCtest_06-Nov-2007.tar",
-        "http://host.robots.ox.ac.uk/pascal/VOC/voc2007/VOCtest_06-Nov-2007.tar",
+    "test": [
+        ("VOCtest_06-Nov-2007.zip", "https://github.com/ultralytics/assets/releases/download/v0.0.0/VOCtest_06-Nov-2007.zip"),
+        ("VOCtest_06-Nov-2007.tar", "https://pjreddie.com/media/files/VOCtest_06-Nov-2007.tar"),
+        ("VOCtest_06-Nov-2007.tar", "http://host.robots.ox.ac.uk/pascal/VOC/voc2007/VOCtest_06-Nov-2007.tar"),
     ],
 }
 
 
-def _safe_extract_tar(tar_path: Path, dest_dir: Path) -> None:
+def _safe_extract_archive(archive_path: Path, dest_dir: Path) -> None:
     dest_resolved = dest_dir.resolve()
-    with tarfile.open(tar_path, "r:*") as tar:
-        members = tar.getmembers()
-        for m in members:
-            target = (dest_dir / m.name).resolve()
-            if not str(target).startswith(str(dest_resolved)):
-                raise RuntimeError(f"Unsafe tar path: {m.name}")
-        tar.extractall(path=dest_dir, members=members)
+    if archive_path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            for member in zf.namelist():
+                target = (dest_dir / member).resolve()
+                if not str(target).startswith(str(dest_resolved)):
+                    raise RuntimeError(f"Unsafe zip path: {member}")
+            zf.extractall(path=dest_dir)
+    else:
+        with tarfile.open(archive_path, "r:*") as tar:
+            members = tar.getmembers()
+            for m in members:
+                target = (dest_dir / m.name).resolve()
+                if not str(target).startswith(str(dest_resolved)):
+                    raise RuntimeError(f"Unsafe tar path: {m.name}")
+            tar.extractall(path=dest_dir, members=members)
 
 
-def _download_with_mirrors(filename: str, urls: list[str], dest_path: Path) -> Path:
-    if dest_path.is_file() and dest_path.stat().st_size > 100_000_000:
-        return dest_path
+def _download_with_mirrors(
+    candidates: list[tuple[str, str]],
+    data_root: Path,
+    src_dir: Path,
+    retries_per_mirror: int = 2,
+) -> Path:
+    # Reuse any pre-existing valid local zip or tar archive first
+    for fname, _ in candidates:
+        local = src_dir / fname
+        if local.is_file() and local.stat().st_size > 100_000_000:
+            return local
+        cached = data_root / fname
+        if cached.is_file() and cached.stat().st_size > 100_000_000:
+            return cached
+
     last_err: Exception | None = None
-    for url in urls:
-        part = dest_path.with_suffix(dest_path.suffix + ".part")
-        try:
-            print(f"[VOC2007] Downloading {filename} from {url} ...")
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                total = int(resp.headers.get("Content-Length", 0))
-                with part.open("wb") as f, tqdm(
-                    total=total if total > 0 else None, unit="B", unit_scale=True, desc=filename
-                ) as pbar:
-                    while True:
-                        chunk = resp.read(1024 * 256)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                        pbar.update(len(chunk))
-            shutil.move(str(part), str(dest_path))
-            return dest_path
-        except Exception as e:
-            last_err = e
-            if part.exists():
-                part.unlink()
-            print(f"[VOC2007] Mirror failed ({url}): {e}")
-    raise RuntimeError(f"All mirrors failed for {filename}. Last error: {last_err}")
+    for fname, url in candidates:
+        dest_path = data_root / fname
+        for attempt in range(1, retries_per_mirror + 1):
+            part = dest_path.with_suffix(dest_path.suffix + ".part")
+            try:
+                print(f"[VOC2007] Downloading {fname} (attempt {attempt}/{retries_per_mirror}) from {url} ...")
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    total = int(resp.headers.get("Content-Length", 0))
+                    with part.open("wb") as f, tqdm(
+                        total=total if total > 0 else None, unit="B", unit_scale=True, desc=fname
+                    ) as pbar:
+                        while True:
+                            chunk = resp.read(1024 * 256)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                            pbar.update(len(chunk))
+                shutil.move(str(part), str(dest_path))
+                return dest_path
+            except Exception as e:
+                last_err = e
+                if part.exists():
+                    part.unlink()
+                print(f"[VOC2007] Mirror failed ({url}, attempt {attempt}): {e}")
+                if attempt < retries_per_mirror:
+                    time.sleep(2.0 * attempt)
+    raise RuntimeError(f"All VOC2007 mirrors failed. Last error: {last_err}")
 
 
 def download_and_extract_voc2007(data_root: str | Path, archive_dir: str | Path | None = None) -> Path:
@@ -109,12 +138,10 @@ def download_and_extract_voc2007(data_root: str | Path, archive_dir: str | Path 
         return voc_dir
 
     src_dir = Path(archive_dir).resolve() if archive_dir else data_root
-    for fname, urls in VOC2007_MIRRORS.items():
-        tar_path = src_dir / fname
-        if not tar_path.is_file():
-            tar_path = _download_with_mirrors(fname, urls, data_root / fname)
-        print(f"[VOC2007] Extracting {tar_path} -> {data_root}")
-        _safe_extract_tar(tar_path, data_root)
+    for split_key, candidates in VOC2007_MIRRORS.items():
+        archive_path = _download_with_mirrors(candidates, data_root=data_root, src_dir=src_dir)
+        print(f"[VOC2007] Extracting {split_key} ({archive_path.name}) -> {data_root}")
+        _safe_extract_archive(archive_path, data_root)
 
     if not trainval_txt.is_file() or not test_txt.is_file():
         raise RuntimeError(f"VOC2007 extraction incomplete under {voc_dir}")
@@ -346,11 +373,17 @@ def convert_voc2007_to_coco_and_yolo(
     # Ultralytics resolves '/labels/' automatically when image paths contain '/images/'
     images_alias = voc_dir / "images"
     if not images_alias.exists():
-        import subprocess
-        try:
-            subprocess.run(["cmd", "/c", "mklink", "/J", str(images_alias), str(img_dir)], check=True, capture_output=True)
-        except Exception:
-            shutil.copytree(img_dir, images_alias)
+        if os.name == "nt":
+            import subprocess
+            try:
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(images_alias), str(img_dir)], check=True, capture_output=True)
+            except Exception:
+                shutil.copytree(img_dir, images_alias)
+        else:
+            try:
+                os.symlink(img_dir, images_alias, target_is_directory=True)
+            except Exception:
+                shutil.copytree(img_dir, images_alias)
 
     for split in ("train", "val", "test"):
         list_txt = split_paths[split]

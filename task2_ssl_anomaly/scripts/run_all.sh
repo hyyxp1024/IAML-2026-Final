@@ -2,12 +2,22 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-PYTHON="${REPO_ROOT}/.venv/bin/python"
-if [[ ! -x "${PYTHON}" ]]; then
-  PYTHON="python3"
+if [[ -x "${REPO_ROOT}/.venv/bin/python" ]]; then
+  PYTHON="${REPO_ROOT}/.venv/bin/python"
+elif command -v python >/dev/null 2>&1 && python -c "import torch" >/dev/null 2>&1; then
+  PYTHON="$(command -v python)"
+elif command -v python3 >/dev/null 2>&1; then
+  PYTHON="$(command -v python3)"
+else
+  PYTHON="python"
 fi
-export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
 
-echo "[Task 2] Using Python: ${PYTHON}"
+if [[ -z "${HF_ENDPOINT:-}" ]]; then
+  if ! "${PYTHON}" -c "import urllib.request; urllib.request.urlopen('https://huggingface.co', timeout=3)" >/dev/null 2>&1; then
+    export HF_ENDPOINT="https://hf-mirror.com"
+  fi
+fi
+
+echo "[Task 2] Using Python: ${PYTHON} | HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}"
 "${PYTHON}" "${REPO_ROOT}/task2_ssl_anomaly/scripts/prepare_data.py"
 "${PYTHON}" "${REPO_ROOT}/task2_ssl_anomaly/scripts/run_experiments.py" --skip-existing "$@"
