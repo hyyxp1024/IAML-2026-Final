@@ -37,15 +37,30 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 
 > 若从 HuggingFace 下载 `timm` / `transformers` 预训练权重较慢，Linux `run_all.sh` 会自动探测 `huggingface.co` 连通性，不可达时自动切换 `HF_ENDPOINT=https://hf-mirror.com`（亦可手动指定 `HF_ENDPOINT`）。
 
-### 云端 Linux GPU 一键运行指引（Task 2 / 3 / 4）
+### Google Colab（Tesla T4）一键运行指引（推荐）
+
+仓库已针对 **Colab + NVIDIA Tesla T4（15 GB VRAM, 2 vCPU）** 完成专门适配：
+- `shared/amp_utils.py` 严格检测硬件原生 BF16（`compute capability >= 8.0`），避免 PyTorch 2.3+ 在 T4 (`sm_75`) 上误触发慢速软件模拟 BF16，强制启用 T4 原生 **FP16 Tensor Core + `GradScaler`**；
+- DataLoader `num_workers` 与 ONNX Runtime CPU 线程数按宿主 CPU 核心数自动缩放（Colab 2 核自动设为 `2`）；
+- Task 3 的 Faster R-CNN 与 DETR 支持 **epoch 级自动断点续训**（`resume_state.pt`），DETR 骨干/Transformer 走安全 FP16 混合精度、分类/回归头与 Hungarian Matcher 保持 FP32；
+- Task 4 的零样本 SAM 改为每张图仅编码一次 `image_embeddings` 并开启 FP16 autocast（延迟仍按 `encoder_ms + decoder_ms` 公平计入）。
+
+直接在 Colab 打开 [`colab_runner.ipynb`](https://colab.research.google.com/github/hyyxp1024/IAML-2026-Final/blob/main/colab_runner.ipynb) 即可按顺序执行（自动挂载 Google Drive 持久化 `outputs/` 与结果，数据集放本地 SSD 保证高速读取；若断连重跑对应单元格即可无缝续训）。
+
+> 注意：在 Colab 中**不要**执行 `pip install -r requirements.txt`（避免覆盖预装的 CUDA PyTorch），只需增量安装缺失包：
+> ```bash
+> pip install -q ultralytics fvcore onnx onnxruntime onnxscript pycocotools
+> ```
+
+### 通用云端 Linux GPU 一键运行指引（Task 2 / 3 / 4）
 
 > Task 1 全部结果已在 `task1_cls_robustness/results/` 中完成，云端只需跑 **Task 2 / 3 / 4**，无需重跑 Task 1。
 
 ```bash
 git clone https://github.com/hyyxp1024/IAML-2026-Final.git
 cd IAML-2026-Final
-# 若云端容器已预装 CUDA PyTorch>=2.5，仅安装其余依赖即可：
-pip install -r requirements.txt
+# 若云端容器已预装 CUDA PyTorch>=2.5，推荐仅增量安装缺失依赖：
+pip install -q ultralytics fvcore onnx onnxruntime onnxscript pycocotools timm transformers
 
 # 依次运行 Task 2 / 3 / 4（支持断点续跑 --skip-existing）
 ./task2_ssl_anomaly/scripts/run_all.sh

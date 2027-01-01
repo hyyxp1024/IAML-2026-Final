@@ -95,15 +95,20 @@ class ConvVAE(nn.Module):
         logvar: torch.Tensor | None,
         kl_weight: float = 1e-3,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Return (total_loss, recon_mse_mean, kl_mean)."""
-        recon_mse = F.mse_loss(recon, x, reduction="mean")
-        if logvar is None:
-            zero = torch.zeros_like(recon_mse)
-            return recon_mse, recon_mse, zero
-        # Mean KL per latent dimension across batch for scale stability with mean MSE
-        kl_per_sample = -0.5 * torch.mean(1.0 + logvar - mu.pow(2) - logvar.exp(), dim=1)
-        kl = kl_per_sample.mean()
-        return recon_mse + kl_weight * kl, recon_mse, kl
+        """Return (total_loss, recon_mse_mean, kl_mean) in strict FP32 (autocast disabled)."""
+        with torch.amp.autocast(device_type=x.device.type, enabled=False):
+            recon_f = recon.float()
+            x_f = x.float()
+            recon_mse = F.mse_loss(recon_f, x_f, reduction="mean")
+            if logvar is None:
+                zero = torch.zeros_like(recon_mse)
+                return recon_mse, recon_mse, zero
+            mu_f = mu.float()
+            logvar_f = logvar.float()
+            # Mean KL per latent dimension across batch for scale stability with mean MSE
+            kl_per_sample = -0.5 * torch.mean(1.0 + logvar_f - mu_f.pow(2) - logvar_f.exp(), dim=1)
+            kl = kl_per_sample.mean()
+            return recon_mse + kl_weight * kl, recon_mse, kl
 
 
 class SimCLRModel(nn.Module):
@@ -130,21 +135,22 @@ class SimCLRModel(nn.Module):
 
 
 def nt_xent_loss(z1: torch.Tensor, z2: torch.Tensor, temperature: float = 0.2) -> torch.Tensor:
-    """Symmetric NT-Xent (InfoNCE) loss for SimCLR."""
-    bsz = z1.size(0)
-    z1 = F.normalize(z1.float(), dim=1)
-    z2 = F.normalize(z2.float(), dim=1)
-    z = torch.cat([z1, z2], dim=0)  # (2B, D)
+    """Symmetric NT-Xent (InfoNCE) loss for SimCLR (computed strictly in FP32 to avoid FP16 matmul/mask overflow)."""
+    with torch.amp.autocast(device_type=z1.device.type, enabled=False):
+        bsz = z1.size(0)
+        z1_f = F.normalize(z1.float(), dim=1)
+        z2_f = F.normalize(z2.float(), dim=1)
+        z = torch.cat([z1_f, z2_f], dim=0)  # (2B, D)
 
-    sim = torch.matmul(z, z.t()) / temperature  # (2B, 2B)
-    mask = torch.eye(2 * bsz, device=z.device, dtype=torch.bool)
-    sim = sim.masked_fill(mask, -1e9)
+        sim = torch.matmul(z, z.t()) / float(temperature)  # (2B, 2B) in FP32
+        mask = torch.eye(2 * bsz, device=z.device, dtype=torch.bool)
+        sim = sim.masked_fill(mask, -1e9)
 
-    labels = torch.cat(
-        [torch.arange(bsz, 2 * bsz, device=z.device), torch.arange(0, bsz, device=z.device)],
-        dim=0,
-    )
-    return F.cross_entropy(sim, labels)
+        labels = torch.cat(
+            [torch.arange(bsz, 2 * bsz, device=z.device), torch.arange(0, bsz, device=z.device)],
+            dim=0,
+        )
+        return F.cross_entropy(sim, labels)
 
 
 class SimSiamModel(nn.Module):
@@ -179,9 +185,10 @@ class SimSiamModel(nn.Module):
 
     @staticmethod
     def compute_loss(p1: torch.Tensor, p2: torch.Tensor, z1: torch.Tensor, z2: torch.Tensor) -> torch.Tensor:
-        loss1 = -F.cosine_similarity(p1.float(), z2.float(), dim=-1).mean()
-        loss2 = -F.cosine_similarity(p2.float(), z1.float(), dim=-1).mean()
-        return 0.5 * (loss1 + loss2)
+        with torch.amp.autocast(device_type=p1.device.type, enabled=False):
+            loss1 = -F.cosine_similarity(p1.float(), z2.float(), dim=-1).mean()
+            loss2 = -F.cosine_similarity(p2.float(), z1.float(), dim=-1).mean()
+            return 0.5 * (loss1 + loss2)
 
 
 class SupervisedResNet18(nn.Module):

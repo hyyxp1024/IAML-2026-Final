@@ -10,6 +10,8 @@ from typing import Any
 import numpy as np
 import torch
 
+from shared.amp_utils import is_native_bf16_supported
+
 
 def set_seed(seed: int = 42, deterministic: bool = False) -> None:
     """Fix Python, NumPy, and PyTorch random seeds.
@@ -65,6 +67,7 @@ def get_system_info() -> dict[str, Any]:
                 "gpu_total_memory_mb": round(props.total_memory / (1024**2), 2),
                 "gpu_compute_capability": f"{props.major}.{props.minor}",
                 "bf16_supported": bool(torch.cuda.is_bf16_supported()),
+                "bf16_native_supported": bool(is_native_bf16_supported()),
             }
         )
     return info

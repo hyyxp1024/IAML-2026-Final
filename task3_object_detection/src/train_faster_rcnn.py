@@ -13,6 +13,7 @@ from torch.utils.data import DataLoader
 from torchvision.models.detection import FasterRCNN_ResNet50_FPN_V2_Weights, fasterrcnn_resnet50_fpn_v2
 from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 
+from shared.amp_utils import default_num_workers, get_amp_config
 from shared.io_utils import ensure_dir, rel_path_str, save_csv, save_json
 from shared.seed import get_system_info, make_generator, seed_worker, set_seed
 from task3_object_detection.src.data import VOC_CLASSES, VOCCocoDetectionDataset
@@ -47,8 +48,7 @@ def _collect_predictions(
     max_batches: int = 0,
 ) -> tuple[list[dict[str, Any]], list[int]]:
     model.eval()
-    amp_enabled = device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    amp_enabled, amp_dtype, _ = get_amp_config(device, use_amp=True)
 
     model.roi_heads.score_thresh = score_thresh
     model.roi_heads.nms_thresh = nms_thresh
@@ -118,15 +118,14 @@ def train_faster_rcnn(
     weight_decay: float = 1e-4,
     num_workers: int = 4,
     seed: int = 42,
+    resume: bool = True,
     smoke_test: bool = False,
 ) -> dict[str, Any]:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
     set_seed(seed, deterministic=False)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    amp_enabled = device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
-    need_scaler = amp_enabled and amp_dtype == torch.float16
+    amp_enabled, amp_dtype, need_scaler = get_amp_config(device, use_amp=True)
 
     from task3_object_detection.src.evaluate import evaluate_coco_preds_list
 
@@ -177,21 +176,42 @@ def train_faster_rcnn(
     res_dir_p = ensure_dir(res_dir)
     best_ckpt = ckpt_dir_p / "best.pt"
     last_ckpt = ckpt_dir_p / "last.pt"
-
-    print(
-        f"\n[Task3 FasterRCNN] Training on VOC2007 train={len(train_ds)} / val={len(val_ds)} "
-        f"| epochs={run_epochs} | bs={batch_size}x{grad_accum}"
-    )
-    if device.type == "cuda":
-        torch.cuda.reset_peak_memory_stats(device)
+    resume_ckpt = ckpt_dir_p / "resume_state.pt"
 
     history: list[dict[str, Any]] = []
     best_val_map = -1.0
     best_epoch = 0
+    start_epoch = 1
+    prior_elapsed_sec = 0.0
+
+    if resume and (not smoke_test) and resume_ckpt.is_file():
+        st = torch.load(resume_ckpt, map_location=device, weights_only=False)
+        model.load_state_dict(st["model_state_dict"])
+        optimizer.load_state_dict(st["optimizer_state_dict"])
+        scheduler.load_state_dict(st["scheduler_state_dict"])
+        if need_scaler and st.get("scaler_state_dict"):
+            scaler.load_state_dict(st["scaler_state_dict"])
+        history = list(st.get("history", []))
+        best_val_map = float(st.get("best_val_map", -1.0))
+        best_epoch = int(st.get("best_epoch", 0))
+        start_epoch = int(st.get("epoch", 0)) + 1
+        prior_elapsed_sec = float(st.get("elapsed_sec", 0.0))
+        print(
+            f"[Task3 FasterRCNN] Resuming from epoch {start_epoch - 1}/{run_epochs} "
+            f"(best_epoch={best_epoch}, best_val_mAP={best_val_map:.2f}%)"
+        )
+
+    print(
+        f"\n[Task3 FasterRCNN] Training on VOC2007 train={len(train_ds)} / val={len(val_ds)} "
+        f"| epochs={run_epochs} | bs={batch_size}x{grad_accum} | amp={amp_dtype}"
+    )
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+
     t0_total = time.perf_counter()
     max_steps = 2 if smoke_test else 0
 
-    for epoch in range(1, run_epochs + 1):
+    for epoch in range(start_epoch, run_epochs + 1):
         t_ep = time.perf_counter()
         model.train()
         loss_sum = 0.0
@@ -283,6 +303,22 @@ def train_faster_rcnn(
             f"| val mAP@0.5={row['val_mAP_50']:5.2f}% mAP@0.5:0.95={row['val_mAP_50_95']:5.2f}% ({ep_sec:.1f}s){marker}"
         )
 
+        if not smoke_test:
+            torch.save(
+                {
+                    "epoch": epoch,
+                    "model_state_dict": model.state_dict(),
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "scheduler_state_dict": scheduler.state_dict(),
+                    "scaler_state_dict": scaler.state_dict() if need_scaler else None,
+                    "best_val_map": best_val_map,
+                    "best_epoch": best_epoch,
+                    "history": history,
+                    "elapsed_sec": prior_elapsed_sec + (time.perf_counter() - t0_total),
+                },
+                resume_ckpt,
+            )
+
     torch.save({"model": "faster_rcnn_r50_fpn_v2", "epoch": run_epochs, "state_dict": model.state_dict()}, last_ckpt)
 
     # Reload best val checkpoint for single final test evaluation
@@ -293,6 +329,8 @@ def train_faster_rcnn(
     coco_out = pred_dir_p / "faster_rcnn_test_coco.json"
     raw_out = pred_dir_p / "faster_rcnn_test_raw.json"
     preds = export_predictions(model, test_loader, device, coco_out=coco_out, raw_out=raw_out, max_batches=2 if smoke_test else 0)
+    if resume_ckpt.is_file():
+        resume_ckpt.unlink()
 
     summary = {
         "model": "faster_rcnn",
@@ -302,9 +340,9 @@ def train_faster_rcnn(
         "best_val_mAP_50_95": best_val_map,
         "seed": seed,
         "model_selection_protocol": "val_split_best_checkpoint_single_test_eval",
-        "final_train_loss": history[-1]["train_loss"],
-        "total_train_time_sec": round(time.perf_counter() - t0_total, 2),
-        "peak_train_vram_mb": history[-1]["peak_vram_mb"],
+        "final_train_loss": history[-1]["train_loss"] if history else 0.0,
+        "total_train_time_sec": round(prior_elapsed_sec + (time.perf_counter() - t0_total), 2),
+        "peak_train_vram_mb": max((r["peak_vram_mb"] for r in history), default=0.0),
         "num_test_predictions": len(preds),
         "checkpoint": rel_path_str(best_ckpt, PROJECT_ROOT),
         "coco_predictions": rel_path_str(coco_out, PROJECT_ROOT),
@@ -326,8 +364,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--grad-accum", type=int, default=2)
     p.add_argument("--lr", type=float, default=1e-4)
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--no-resume", action="store_true")
     p.add_argument("--smoke-test", action="store_true")
     return p.parse_args()
 
@@ -345,5 +384,6 @@ if __name__ == "__main__":
         lr=a.lr,
         num_workers=a.num_workers,
         seed=a.seed,
+        resume=not a.no_resume,
         smoke_test=a.smoke_test,
     )

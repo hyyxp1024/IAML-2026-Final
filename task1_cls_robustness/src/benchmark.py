@@ -13,6 +13,7 @@ import torch
 import torch.nn as nn
 from fvcore.nn import FlopCountAnalysis
 
+from shared.amp_utils import is_native_bf16_supported
 from shared.io_utils import save_json
 from shared.seed import get_system_info, set_seed
 from task1_cls_robustness.src.models import build_model
@@ -30,7 +31,7 @@ def _clear_cuda(device: torch.device) -> None:
 
 
 def _amp_dtype(device: torch.device) -> torch.dtype:
-    if device.type == "cuda" and torch.cuda.is_bf16_supported():
+    if device.type == "cuda" and is_native_bf16_supported():
         return torch.bfloat16
     return torch.float16
 

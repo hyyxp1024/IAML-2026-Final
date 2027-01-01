@@ -19,6 +19,7 @@ from sklearn.metrics import average_precision_score, roc_auc_score, roc_curve
 from torch.utils.data import DataLoader, Subset
 from torchvision import datasets
 
+from shared.amp_utils import get_amp_config
 from shared.io_utils import ensure_dir, rel_path_str, save_json
 from shared.seed import get_system_info, set_seed
 from task2_ssl_anomaly.src.data import (
@@ -101,9 +102,7 @@ def _train_normal_vae(
         model = ConvVAE(latent_dim=latent_dim, variational=True)
     model = model.to(device).train()
 
-    amp_enabled = device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
-    need_scaler = amp_enabled and amp_dtype == torch.float16
+    amp_enabled, amp_dtype, need_scaler = get_amp_config(device, use_amp=True)
     scaler = torch.amp.GradScaler("cuda", enabled=need_scaler)
 
     loader = DataLoader(normal_train_ds, batch_size=min(batch_size, len(normal_train_ds)), shuffle=True, num_workers=0)
@@ -158,9 +157,13 @@ def _score_vae(
             break
         x = x.to(device)
         recon, mu, logvar = model(x)
-        mse = ((recon - x) ** 2).mean(dim=(1, 2, 3))
+        recon_f = recon.float()
+        x_f = x.float()
+        mse = ((recon_f - x_f) ** 2).mean(dim=(1, 2, 3))
         if logvar is not None:
-            kl = -0.5 * torch.mean(1.0 + logvar - mu.pow(2) - logvar.exp(), dim=1)
+            mu_f = mu.float()
+            logvar_f = logvar.float()
+            kl = -0.5 * torch.mean(1.0 + logvar_f - mu_f.pow(2) - logvar_f.exp(), dim=1)
         else:
             kl = torch.zeros_like(mse)
         mse_list.append(mse.cpu().numpy())
@@ -179,8 +182,7 @@ def _score_feature_distance(
     max_batches: int = 0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compute cosine distance to normal-class centroid AND mean cosine distance to top-k normal neighbors."""
-    amp_enabled = device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    amp_enabled, amp_dtype, _ = get_amp_config(device, use_amp=True)
 
     tr_loader = DataLoader(normal_train_ds, batch_size=batch_size, shuffle=False, num_workers=0)
     te_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=0)

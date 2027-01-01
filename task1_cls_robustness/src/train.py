@@ -14,6 +14,7 @@ import torch.nn as nn
 from timm.data import Mixup
 from timm.loss import SoftTargetCrossEntropy
 
+from shared.amp_utils import default_num_workers, get_amp_config
 from shared.io_utils import ensure_dir, rel_path_str, save_csv, save_json
 from shared.seed import get_system_info, set_seed
 from task1_cls_robustness.src.data import IMAGENETTE_DIR_NAME, build_dataloaders
@@ -47,7 +48,7 @@ class TrainConfig:
     mixup_prob: float = 0.8
     grad_clip: float = 1.0
     img_size: int = 224
-    num_workers: int = 4
+    num_workers: int = -1  # <0 => auto based on host CPU cores
     seed: int = 42
     deterministic: bool = False
     use_amp: bool = True
@@ -97,6 +98,9 @@ def resolve_config(cfg: TrainConfig) -> TrainConfig:
     if cfg.cutmix_alpha < 0:
         cfg.cutmix_alpha = 0.5 if cfg.aug_mode == "strong" else 0.0
 
+    if cfg.num_workers < 0:
+        cfg.num_workers = default_num_workers(4)
+
     if not cfg.run_name:
         suffix = f"_{cfg.aug_mode}" if (cfg.init_mode == "scratch" and cfg.aug_mode != "strong") else ""
         cfg.run_name = f"{cfg.model}_{cfg.data_fraction}_{cfg.init_mode}{suffix}"
@@ -105,11 +109,7 @@ def resolve_config(cfg: TrainConfig) -> TrainConfig:
 
 
 def _get_amp_context(device: torch.device, use_amp: bool) -> tuple[bool, torch.dtype | None, bool]:
-    if not use_amp or device.type != "cuda":
-        return False, None, False
-    if torch.cuda.is_bf16_supported():
-        return True, torch.bfloat16, False
-    return True, torch.float16, True
+    return get_amp_config(device, use_amp=use_amp)
 
 
 @torch.inference_mode()
@@ -454,7 +454,7 @@ def parse_args() -> TrainConfig:
     p.add_argument("--mixup-prob", type=float, default=0.8)
     p.add_argument("--grad-clip", type=float, default=1.0)
     p.add_argument("--img-size", type=int, default=224)
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--deterministic", action="store_true")
     p.add_argument("--no-amp", action="store_true")

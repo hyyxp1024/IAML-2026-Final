@@ -10,6 +10,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from shared.amp_utils import default_num_workers  # noqa: E402
 from task3_object_detection.src.analyze_errors import run_error_and_mechanism_analysis  # noqa: E402
 from task3_object_detection.src.evaluate import run_evaluation  # noqa: E402
 from task3_object_detection.src.train_detr import train_detr  # noqa: E402
@@ -29,7 +30,7 @@ def main() -> None:
     p.add_argument("--results-root", type=str, default=str(DEFAULT_RESULTS_ROOT))
     p.add_argument("--outputs-root", type=str, default=str(DEFAULT_OUTPUTS_ROOT))
     p.add_argument("--only", nargs="+", choices=["faster_rcnn", "yolov8s", "detr"], default=None)
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--skip-existing", action="store_true")
     p.add_argument("--skip-train", action="store_true")

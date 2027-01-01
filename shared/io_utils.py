@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -16,7 +17,13 @@ def ensure_dir(path: str | Path) -> Path:
 
 
 def rel_path_str(path: str | Path, root: str | Path) -> str:
-    """Return a portable POSIX path relative to root when possible."""
+    """Return a portable POSIX path relative to root when possible (preserving symlinked subdirs)."""
+    p_abs = Path(os.path.abspath(str(path)))
+    r_abs = Path(os.path.abspath(str(root)))
+    try:
+        return p_abs.relative_to(r_abs).as_posix()
+    except ValueError:
+        pass
     try:
         return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
     except ValueError:

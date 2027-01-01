@@ -10,6 +10,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from shared.amp_utils import default_num_workers  # noqa: E402
 from task4_seg_keypoint.src.eval_sam import run_sam_evaluation  # noqa: E402
 from task4_seg_keypoint.src.quantize import run_quantization_benchmark  # noqa: E402
 from task4_seg_keypoint.src.train_keypoint import run_all_keypoint_experiments  # noqa: E402
@@ -29,7 +30,7 @@ def main() -> None:
     p.add_argument("--split-path", type=str, default=str(DEFAULT_SPLIT_PATH))
     p.add_argument("--results-root", type=str, default=str(DEFAULT_RESULTS_ROOT))
     p.add_argument("--outputs-root", type=str, default=str(DEFAULT_OUTPUTS_ROOT))
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--skip-existing", action="store_true")
     p.add_argument("--skip-seg", action="store_true")

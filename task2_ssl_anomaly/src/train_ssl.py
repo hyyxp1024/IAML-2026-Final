@@ -13,6 +13,7 @@ from typing import Any
 import torch
 import torch.nn as nn
 
+from shared.amp_utils import default_num_workers, get_amp_config
 from shared.io_utils import ensure_dir, rel_path_str, save_csv, save_json
 from shared.seed import get_system_info, set_seed
 from task2_ssl_anomaly.src.data import (
@@ -41,7 +42,7 @@ class SSLTrainConfig:
     batch_size: int = 256
     lr: float = -1.0  # <0 => auto
     weight_decay: float = 1e-4
-    num_workers: int = 4
+    num_workers: int = -1  # <0 => auto based on host CPU cores
     seed: int = 42
     use_amp: bool = True
     run_name: str = ""
@@ -59,6 +60,8 @@ def resolve_ssl_config(cfg: SSLTrainConfig) -> SSLTrainConfig:
         else:
             # Standard AdamW base lr for 96x96 ResNet-18 SimCLR/SimSiam at batch_size=256
             cfg.lr = 1e-3 * (cfg.batch_size / 256.0)
+    if cfg.num_workers < 0:
+        cfg.num_workers = default_num_workers(4)
     if not cfg.run_name:
         if cfg.method == "simclr":
             tau_str = str(cfg.temperature).replace(".", "p")
@@ -87,9 +90,7 @@ def run_ssl_pretrain(cfg: SSLTrainConfig) -> dict[str, Any]:
     set_seed(cfg.seed, deterministic=False)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    amp_enabled = cfg.use_amp and device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
-    need_scaler = amp_enabled and amp_dtype == torch.float16
+    amp_enabled, amp_dtype, need_scaler = get_amp_config(device, use_amp=cfg.use_amp)
 
     if cfg.method in ("vae", "ae"):
         tf = build_recon_transform(train=True, img_size=96)
@@ -280,7 +281,7 @@ def parse_args() -> SSLTrainConfig:
     p.add_argument("--batch-size", type=int, default=256)
     p.add_argument("--lr", type=float, default=-1.0)
     p.add_argument("--weight-decay", type=float, default=1e-4)
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--no-amp", action="store_true")
     p.add_argument("--run-name", type=str, default="")

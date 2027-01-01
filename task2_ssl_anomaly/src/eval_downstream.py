@@ -18,6 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader
 from torchvision import datasets
 
+from shared.amp_utils import default_num_workers, get_amp_config
 from shared.io_utils import ensure_dir, load_json, rel_path_str, save_csv, save_json
 from shared.seed import get_system_info, set_seed
 from task2_ssl_anomaly.src.data import (
@@ -79,8 +80,7 @@ def extract_features_for_encoder(
 ) -> dict[str, np.ndarray]:
     """Extract frozen features for STL-10 train (5,000) and test (8,000)."""
     tf = build_eval_transform(img_size=img_size, normalize=normalize)
-    amp_enabled = device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    amp_enabled, amp_dtype, _ = get_amp_config(device, use_amp=True)
 
     out: dict[str, np.ndarray] = {}
     for split in ("train", "test"):
@@ -224,9 +224,7 @@ def train_supervised_scratch_baseline(
     """
     set_seed(seed, deterministic=False)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    amp_enabled = device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
-    need_scaler = amp_enabled and amp_dtype == torch.float16
+    amp_enabled, amp_dtype, need_scaler = get_amp_config(device, use_amp=True)
 
     train_loader, test_loader = load_stl10_labeled_loaders(
         data_root=data_root,
@@ -473,7 +471,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--feat-cache-dir", type=str, default=str(DEFAULT_FEAT_CACHE))
     p.add_argument("--results-dir", type=str, default=str(DEFAULT_RESULTS_DIR))
     p.add_argument("--batch-size", type=int, default=128)
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--smoke-test", action="store_true")
     return p.parse_args()

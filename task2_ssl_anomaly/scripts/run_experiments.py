@@ -11,6 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from shared.amp_utils import default_num_workers  # noqa: E402
 from task2_ssl_anomaly.src.analyze_features import run_feature_analysis  # noqa: E402
 from task2_ssl_anomaly.src.anomaly import run_anomaly_detection  # noqa: E402
 from task2_ssl_anomaly.src.eval_downstream import run_downstream_eval  # noqa: E402
@@ -54,7 +55,7 @@ def main() -> None:
     p.add_argument("--outputs-root", type=str, default=str(DEFAULT_OUTPUTS_ROOT))
     p.add_argument("--normal-class", type=int, default=0, help="STL-10 normal class index for anomaly detection (default 0=airplane)")
     p.add_argument("--mvtec-dir", type=str, default=None, help="Optional MVTec AD category path")
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--no-ablations", action="store_true")
     p.add_argument("--no-pretrained", action="store_true", help="Skip downloading pretrained MAE/DINO controls")

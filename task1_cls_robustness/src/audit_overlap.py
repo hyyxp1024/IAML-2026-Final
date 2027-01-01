@@ -18,6 +18,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
+from shared.amp_utils import default_num_workers, get_amp_config
 from shared.io_utils import save_json
 from shared.seed import get_system_info, set_seed
 from task1_cls_robustness.src.data import (
@@ -94,8 +95,7 @@ def run_overlap_audit(
         sys.stdout.reconfigure(line_buffering=True)
     set_seed(seed, deterministic=False)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    amp_enabled = device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    amp_enabled, amp_dtype, _ = get_amp_config(device, use_amp=True)
 
     dataset_dir = Path(data_root) / IMAGENETTE_DIR_NAME
     _, _, val_ds, _ = load_imagenette_datasets(
@@ -217,7 +217,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--checkpoint-dir", type=str, default=str(DEFAULT_CKPT_DIR))
     p.add_argument("--output", type=str, default=str(DEFAULT_OUTPUT_JSON))
     p.add_argument("--batch-size", type=int, default=128)
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     return p.parse_args()
 

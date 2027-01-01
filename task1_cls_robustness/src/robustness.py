@@ -20,6 +20,7 @@ import torchvision.transforms.functional as TF
 from torch.utils.data import DataLoader
 from torchvision.transforms import InterpolationMode
 
+from shared.amp_utils import default_num_workers, get_amp_config
 from shared.io_utils import ensure_dir, rel_path_str, save_json
 from shared.seed import get_system_info, set_seed
 from task1_cls_robustness.src.data import (
@@ -228,8 +229,7 @@ def run_robustness(
     """Evaluate selected checkpoints across all spatial perturbation benchmarks."""
     set_seed(seed, deterministic=False)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    amp_enabled = device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    amp_enabled, amp_dtype, _ = get_amp_config(device, use_amp=True)
 
     ckpt_root = Path(checkpoint_dir)
     if not runs:
@@ -371,7 +371,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--output", type=str, default=str(DEFAULT_OUTPUT_PATH))
     p.add_argument("--demo-npz", type=str, default=str(DEFAULT_DEMO_NPZ))
     p.add_argument("--batch-size", type=int, default=128)
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--max-batches", type=int, default=0)
     return p.parse_args()

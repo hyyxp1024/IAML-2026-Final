@@ -12,6 +12,7 @@ from typing import Any
 import torch
 from ultralytics import YOLO
 
+from shared.amp_utils import default_num_workers
 from shared.io_utils import ensure_dir, load_json, rel_path_str, save_json
 from shared.seed import get_system_info, set_seed
 
@@ -166,7 +167,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--imgsz", type=int, default=640)
     p.add_argument("--batch-size", type=int, default=16)
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--smoke-test", action="store_true")
     return p.parse_args()

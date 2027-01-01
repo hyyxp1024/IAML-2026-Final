@@ -22,6 +22,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
+from shared.amp_utils import default_num_workers
 from shared.io_utils import ensure_dir, rel_path_str, save_json
 from shared.seed import get_system_info, set_seed
 from task1_cls_robustness.src.data import (
@@ -498,7 +499,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--maps-npz", type=str, default=str(DEFAULT_MAPS_NPZ))
     p.add_argument("--stat-samples-per-class", type=int, default=50)
     p.add_argument("--batch-size", type=int, default=64)
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--sample-indices", nargs="+", type=int, default=None)
     return p.parse_args()

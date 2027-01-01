@@ -23,6 +23,7 @@ import torch
 from onnxruntime.quantization import CalibrationDataReader, QuantFormat, QuantType, quantize_static
 from torch.utils.data import DataLoader
 
+from shared.amp_utils import default_ort_threads
 from shared.io_utils import ensure_dir, load_json, save_json
 from shared.seed import get_system_info, set_seed
 from task4_seg_keypoint.src.data import CocoPersonSegDataset, CocoSinglePersonKeypointDataset
@@ -233,7 +234,7 @@ def quantize_keypoint_model(
 
     # 2. CPU ONNX Runtime FP32 vs INT8
     sess_opts = ort.SessionOptions()
-    sess_opts.intra_op_num_threads = 4
+    sess_opts.intra_op_num_threads = default_ort_threads(4)
     sess32 = ort.InferenceSession(fp32_onnx.read_bytes(), sess_options=sess_opts, providers=["CPUExecutionProvider"])
     sess8 = ort.InferenceSession(int8_onnx.read_bytes(), sess_options=sess_opts, providers=["CPUExecutionProvider"])
 
@@ -349,7 +350,7 @@ def quantize_seg_model(
         }
 
     sess_opts = ort.SessionOptions()
-    sess_opts.intra_op_num_threads = 4
+    sess_opts.intra_op_num_threads = default_ort_threads(4)
     sess32 = ort.InferenceSession(fp32_onnx.read_bytes(), sess_options=sess_opts, providers=["CPUExecutionProvider"])
     sess8 = ort.InferenceSession(int8_onnx.read_bytes(), sess_options=sess_opts, providers=["CPUExecutionProvider"])
     dummy_np = np.random.randn(1, 3, 256, 256).astype(np.float32)

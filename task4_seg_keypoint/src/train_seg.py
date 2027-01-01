@@ -16,6 +16,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
+from shared.amp_utils import default_num_workers, get_amp_config
 from shared.io_utils import ensure_dir, load_json, rel_path_str, save_csv, save_json
 from shared.seed import get_system_info, make_generator, seed_worker, set_seed
 from task4_seg_keypoint.src.data import CocoPersonSegDataset, IMAGENET_MEAN, IMAGENET_STD
@@ -116,8 +117,7 @@ def measure_bs1_inference_ms(
 ) -> float:
     """Measure fair batch_size=1 single-image GPU/CPU inference latency matching SAM's BS=1 timing."""
     model.eval()
-    amp_enabled = use_amp and device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    amp_enabled, amp_dtype, _ = get_amp_config(device, use_amp=use_amp)
     x = torch.randn(1, 3, img_size, img_size, device=device)
     for _ in range(warmup):
         with torch.amp.autocast(device_type=device.type, enabled=amp_enabled, dtype=amp_dtype):
@@ -158,8 +158,7 @@ def evaluate_seg_model(
     max_batches: int = 0,
 ) -> tuple[dict[str, Any], dict[str, Any] | None, list[np.ndarray]]:
     model.eval()
-    amp_enabled = use_amp and device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
+    amp_enabled, amp_dtype, _ = get_amp_config(device, use_amp=use_amp)
 
     preds: list[np.ndarray] = []
     crf_preds: list[np.ndarray] = []
@@ -231,9 +230,7 @@ def train_and_eval_seg_run(
         sys.stdout.reconfigure(line_buffering=True)
     set_seed(seed, deterministic=False)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    amp_enabled = device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else (torch.float16 if amp_enabled else None)
-    need_scaler = amp_enabled and amp_dtype == torch.float16
+    amp_enabled, amp_dtype, need_scaler = get_amp_config(device, use_amp=True)
 
     manifest = load_json(split_path)
     images_root = Path(data_root) / "images"
@@ -454,7 +451,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--ckpt-dir", type=str, default=str(DEFAULT_CKPT_DIR))
     p.add_argument("--results-dir", type=str, default=str(DEFAULT_RESULTS_DIR))
     p.add_argument("--examples-npz", type=str, default=str(DEFAULT_EXAMPLES_NPZ))
-    p.add_argument("--num-workers", type=int, default=4)
+    p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--skip-existing", action="store_true")
     p.add_argument("--smoke-test", action="store_true")
