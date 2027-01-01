@@ -1,0 +1,768 @@
+{
+  "system_info": {
+    "os": "Windows-11-10.0.26200-SP0",
+    "python_version": "3.12.7",
+    "torch_version": "2.14.1+cu126",
+    "cuda_available": true,
+    "cuda_version": "12.6",
+    "cudnn_version": 91002,
+    "cpu_count": 16,
+    "gpu_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "gpu_total_memory_mb": 8187.5,
+    "gpu_compute_capability": "8.9",
+    "bf16_supported": true
+  },
+  "cnn_run": "resnet18_100pct_finetune",
+  "vit_run": "vit_small_100pct_finetune",
+  "seed": 42,
+  "maps_npz": "D:\\code\\homework\\机器学习\\大作业\\outputs\\task1\\explain\\explain_maps.npz",
+  "class_names": [
+    "tench",
+    "English springer",
+    "cassette player",
+    "chain saw",
+    "church",
+    "French horn",
+    "garbage truck",
+    "gas pump",
+    "golf ball",
+    "parachute"
+  ],
+  "agreement": {
+    "total": 3925,
+    "both_correct": 3822,
+    "cnn_only_correct": 31,
+    "vit_only_correct": 47,
+    "both_wrong": 25,
+    "cnn_top1": 98.1656,
+    "vit_top1": 98.5732
+  },
+  "per_class_accuracy": [
+    {
+      "label": 0,
+      "name": "tench",
+      "count": 387,
+      "cnn_acc": 98.97,
+      "vit_acc": 100.0
+    },
+    {
+      "label": 1,
+      "name": "English springer",
+      "count": 395,
+      "cnn_acc": 99.24,
+      "vit_acc": 100.0
+    },
+    {
+      "label": 2,
+      "name": "cassette player",
+      "count": 357,
+      "cnn_acc": 97.2,
+      "vit_acc": 98.32
+    },
+    {
+      "label": 3,
+      "name": "chain saw",
+      "count": 386,
+      "cnn_acc": 96.37,
+      "vit_acc": 95.08
+    },
+    {
+      "label": 4,
+      "name": "church",
+      "count": 409,
+      "cnn_acc": 99.27,
+      "vit_acc": 99.51
+    },
+    {
+      "label": 5,
+      "name": "French horn",
+      "count": 394,
+      "cnn_acc": 99.24,
+      "vit_acc": 99.75
+    },
+    {
+      "label": 6,
+      "name": "garbage truck",
+      "count": 389,
+      "cnn_acc": 98.46,
+      "vit_acc": 99.23
+    },
+    {
+      "label": 7,
+      "name": "gas pump",
+      "count": 419,
+      "cnn_acc": 96.42,
+      "vit_acc": 96.66
+    },
+    {
+      "label": 8,
+      "name": "golf ball",
+      "count": 399,
+      "cnn_acc": 99.0,
+      "vit_acc": 99.25
+    },
+    {
+      "label": 9,
+      "name": "parachute",
+      "count": 390,
+      "cnn_acc": 97.44,
+      "vit_acc": 97.95
+    }
+  ],
+  "cnn_confusion_matrix": [
+    [
+      383,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0
+    ],
+    [
+      0,
+      392,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0
+    ],
+    [
+      0,
+      0,
+      347,
+      3,
+      0,
+      2,
+      1,
+      4,
+      0,
+      0
+    ],
+    [
+      0,
+      2,
+      6,
+      372,
+      1,
+      2,
+      2,
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      406,
+      0,
+      0,
+      2,
+      1,
+      0
+    ],
+    [
+      1,
+      0,
+      0,
+      1,
+      0,
+      391,
+      0,
+      0,
+      1,
+      0
+    ],
+    [
+      0,
+      0,
+      2,
+      3,
+      0,
+      0,
+      383,
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      5,
+      1,
+      0,
+      3,
+      5,
+      404,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      395,
+      1
+    ],
+    [
+      2,
+      0,
+      1,
+      2,
+      3,
+      1,
+      0,
+      1,
+      0,
+      380
+    ]
+  ],
+  "vit_confusion_matrix": [
+    [
+      387,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      395,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      351,
+      0,
+      0,
+      1,
+      0,
+      5,
+      0,
+      0
+    ],
+    [
+      2,
+      1,
+      7,
+      367,
+      0,
+      2,
+      4,
+      1,
+      0,
+      2
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      407,
+      0,
+      1,
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      393,
+      0,
+      0,
+      1,
+      0
+    ],
+    [
+      0,
+      0,
+      2,
+      0,
+      0,
+      0,
+      386,
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      6,
+      2,
+      1,
+      1,
+      4,
+      405,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      0,
+      0,
+      396,
+      1
+    ],
+    [
+      1,
+      0,
+      1,
+      1,
+      2,
+      1,
+      0,
+      2,
+      0,
+      382
+    ]
+  ],
+  "spatial_statistics": {
+    "cnn_gradcam": {
+      "num_samples": 500,
+      "norm_spatial_entropy_mean": 0.9725,
+      "norm_spatial_entropy_std": 0.0143,
+      "high_salience_area_gt05_mean": 0.3727,
+      "high_salience_area_gt03_mean": 0.5684,
+      "top10pct_energy_mean": 0.2337
+    },
+    "vit_attention_rollout": {
+      "num_samples": 500,
+      "norm_spatial_entropy_mean": 0.9863,
+      "norm_spatial_entropy_std": 0.0054,
+      "high_salience_area_gt05_mean": 0.1178,
+      "high_salience_area_gt03_mean": 0.3864,
+      "top10pct_energy_mean": 0.2207
+    },
+    "vit_last_layer_cls": {
+      "num_samples": 500,
+      "norm_spatial_entropy_mean": 0.8478,
+      "norm_spatial_entropy_std": 0.0313,
+      "high_salience_area_gt05_mean": 0.0152,
+      "high_salience_area_gt03_mean": 0.0354,
+      "top10pct_energy_mean": 0.7641
+    }
+  },
+  "selected_samples": [
+    {
+      "slot": 0,
+      "val_index": 1648,
+      "category": "both_correct",
+      "rel_path": "val/n03028079/n03028079_17461.JPEG",
+      "true_label": 4,
+      "true_name": "church",
+      "cnn_pred": 4,
+      "cnn_pred_name": "church",
+      "cnn_conf": 0.926,
+      "cnn_top3": [
+        {
+          "label": 4,
+          "name": "church",
+          "prob": 0.926
+        },
+        {
+          "label": 2,
+          "name": "cassette player",
+          "prob": 0.0106
+        },
+        {
+          "label": 7,
+          "name": "gas pump",
+          "prob": 0.0105
+        }
+      ],
+      "vit_pred": 4,
+      "vit_pred_name": "church",
+      "vit_conf": 0.9537,
+      "vit_top3": [
+        {
+          "label": 4,
+          "name": "church",
+          "prob": 0.9537
+        },
+        {
+          "label": 7,
+          "name": "gas pump",
+          "prob": 0.0073
+        },
+        {
+          "label": 2,
+          "name": "cassette player",
+          "prob": 0.0061
+        }
+      ]
+    },
+    {
+      "slot": 1,
+      "val_index": 3602,
+      "category": "both_correct",
+      "rel_path": "val/n03888257/n03888257_13290.JPEG",
+      "true_label": 9,
+      "true_name": "parachute",
+      "cnn_pred": 9,
+      "cnn_pred_name": "parachute",
+      "cnn_conf": 0.944,
+      "cnn_top3": [
+        {
+          "label": 9,
+          "name": "parachute",
+          "prob": 0.944
+        },
+        {
+          "label": 2,
+          "name": "cassette player",
+          "prob": 0.0072
+        },
+        {
+          "label": 0,
+          "name": "tench",
+          "prob": 0.007
+        }
+      ],
+      "vit_pred": 9,
+      "vit_pred_name": "parachute",
+      "vit_conf": 0.9532,
+      "vit_top3": [
+        {
+          "label": 9,
+          "name": "parachute",
+          "prob": 0.9532
+        },
+        {
+          "label": 8,
+          "name": "golf ball",
+          "prob": 0.0109
+        },
+        {
+          "label": 6,
+          "name": "garbage truck",
+          "prob": 0.0065
+        }
+      ]
+    },
+    {
+      "slot": 2,
+      "val_index": 732,
+      "category": "both_correct",
+      "rel_path": "val/n02102040/n02102040_7490.JPEG",
+      "true_label": 1,
+      "true_name": "English springer",
+      "cnn_pred": 1,
+      "cnn_pred_name": "English springer",
+      "cnn_conf": 0.9837,
+      "cnn_top3": [
+        {
+          "label": 1,
+          "name": "English springer",
+          "prob": 0.9837
+        },
+        {
+          "label": 2,
+          "name": "cassette player",
+          "prob": 0.002
+        },
+        {
+          "label": 5,
+          "name": "French horn",
+          "prob": 0.0019
+        }
+      ],
+      "vit_pred": 1,
+      "vit_pred_name": "English springer",
+      "vit_conf": 0.9432,
+      "vit_top3": [
+        {
+          "label": 1,
+          "name": "English springer",
+          "prob": 0.9432
+        },
+        {
+          "label": 3,
+          "name": "chain saw",
+          "prob": 0.0075
+        },
+        {
+          "label": 2,
+          "name": "cassette player",
+          "prob": 0.007
+        }
+      ]
+    },
+    {
+      "slot": 3,
+      "val_index": 1357,
+      "category": "cnn_only",
+      "rel_path": "val/n03000684/n03000684_272.JPEG",
+      "true_label": 3,
+      "true_name": "chain saw",
+      "cnn_pred": 3,
+      "cnn_pred_name": "chain saw",
+      "cnn_conf": 0.9305,
+      "cnn_top3": [
+        {
+          "label": 3,
+          "name": "chain saw",
+          "prob": 0.9305
+        },
+        {
+          "label": 4,
+          "name": "church",
+          "prob": 0.0108
+        },
+        {
+          "label": 5,
+          "name": "French horn",
+          "prob": 0.0096
+        }
+      ],
+      "vit_pred": 1,
+      "vit_pred_name": "English springer",
+      "vit_conf": 0.6932,
+      "vit_top3": [
+        {
+          "label": 1,
+          "name": "English springer",
+          "prob": 0.6932
+        },
+        {
+          "label": 3,
+          "name": "chain saw",
+          "prob": 0.1734
+        },
+        {
+          "label": 2,
+          "name": "cassette player",
+          "prob": 0.0393
+        }
+      ]
+    },
+    {
+      "slot": 4,
+      "val_index": 1223,
+      "category": "cnn_only",
+      "rel_path": "val/n03000684/n03000684_14650.JPEG",
+      "true_label": 3,
+      "true_name": "chain saw",
+      "cnn_pred": 3,
+      "cnn_pred_name": "chain saw",
+      "cnn_conf": 0.7937,
+      "cnn_top3": [
+        {
+          "label": 3,
+          "name": "chain saw",
+          "prob": 0.7937
+        },
+        {
+          "label": 7,
+          "name": "gas pump",
+          "prob": 0.077
+        },
+        {
+          "label": 4,
+          "name": "church",
+          "prob": 0.0271
+        }
+      ],
+      "vit_pred": 6,
+      "vit_pred_name": "garbage truck",
+      "vit_conf": 0.7276,
+      "vit_top3": [
+        {
+          "label": 6,
+          "name": "garbage truck",
+          "prob": 0.7276
+        },
+        {
+          "label": 7,
+          "name": "gas pump",
+          "prob": 0.1354
+        },
+        {
+          "label": 3,
+          "name": "chain saw",
+          "prob": 0.0529
+        }
+      ]
+    },
+    {
+      "slot": 5,
+      "val_index": 3162,
+      "category": "vit_only",
+      "rel_path": "val/n03445777/n03445777_10592.JPEG",
+      "true_label": 8,
+      "true_name": "golf ball",
+      "cnn_pred": 3,
+      "cnn_pred_name": "chain saw",
+      "cnn_conf": 0.2949,
+      "cnn_top3": [
+        {
+          "label": 3,
+          "name": "chain saw",
+          "prob": 0.2949
+        },
+        {
+          "label": 0,
+          "name": "tench",
+          "prob": 0.2567
+        },
+        {
+          "label": 9,
+          "name": "parachute",
+          "prob": 0.143
+        }
+      ],
+      "vit_pred": 8,
+      "vit_pred_name": "golf ball",
+      "vit_conf": 0.8989,
+      "vit_top3": [
+        {
+          "label": 8,
+          "name": "golf ball",
+          "prob": 0.8989
+        },
+        {
+          "label": 0,
+          "name": "tench",
+          "prob": 0.0432
+        },
+        {
+          "label": 1,
+          "name": "English springer",
+          "prob": 0.0152
+        }
+      ]
+    },
+    {
+      "slot": 6,
+      "val_index": 2581,
+      "category": "vit_only",
+      "rel_path": "val/n03417042/n03417042_422.JPEG",
+      "true_label": 6,
+      "true_name": "garbage truck",
+      "cnn_pred": 2,
+      "cnn_pred_name": "cassette player",
+      "cnn_conf": 0.3571,
+      "cnn_top3": [
+        {
+          "label": 2,
+          "name": "cassette player",
+          "prob": 0.3571
+        },
+        {
+          "label": 7,
+          "name": "gas pump",
+          "prob": 0.1864
+        },
+        {
+          "label": 6,
+          "name": "garbage truck",
+          "prob": 0.1665
+        }
+      ],
+      "vit_pred": 6,
+      "vit_pred_name": "garbage truck",
+      "vit_conf": 0.9124,
+      "vit_top3": [
+        {
+          "label": 6,
+          "name": "garbage truck",
+          "prob": 0.9124
+        },
+        {
+          "label": 4,
+          "name": "church",
+          "prob": 0.0158
+        },
+        {
+          "label": 2,
+          "name": "cassette player",
+          "prob": 0.0152
+        }
+      ]
+    },
+    {
+      "slot": 7,
+      "val_index": 1352,
+      "category": "both_wrong",
+      "rel_path": "val/n03000684/n03000684_2562.JPEG",
+      "true_label": 3,
+      "true_name": "chain saw",
+      "cnn_pred": 2,
+      "cnn_pred_name": "cassette player",
+      "cnn_conf": 0.9127,
+      "cnn_top3": [
+        {
+          "label": 2,
+          "name": "cassette player",
+          "prob": 0.9127
+        },
+        {
+          "label": 3,
+          "name": "chain saw",
+          "prob": 0.0168
+        },
+        {
+          "label": 0,
+          "name": "tench",
+          "prob": 0.014
+        }
+      ],
+      "vit_pred": 2,
+      "vit_pred_name": "cassette player",
+      "vit_conf": 0.7962,
+      "vit_top3": [
+        {
+          "label": 2,
+          "name": "cassette player",
+          "prob": 0.7962
+        },
+        {
+          "label": 3,
+          "name": "chain saw",
+          "prob": 0.1227
+        },
+        {
+          "label": 0,
+          "name": "tench",
+          "prob": 0.0157
+        }
+      ]
+    }
+  ]
+}

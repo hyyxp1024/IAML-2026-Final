@@ -1,0 +1,229 @@
+{
+  "system_info": {
+    "os": "Windows-11-10.0.26200-SP0",
+    "python_version": "3.12.7",
+    "torch_version": "2.14.1+cu126",
+    "cuda_available": true,
+    "cuda_version": "12.6",
+    "cudnn_version": 91002,
+    "cpu_count": 16,
+    "gpu_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "gpu_total_memory_mb": 8187.5,
+    "gpu_compute_capability": "8.9",
+    "bf16_supported": true
+  },
+  "img_size": 224,
+  "device": "cuda",
+  "models": {
+    "resnet18": {
+      "display_name": "ResNet-18",
+      "family": "cnn",
+      "source": "torchvision.models.resnet18",
+      "params_total": 11181642,
+      "params_m": 11.1816,
+      "flops": {
+        "macs": 1818558976,
+        "macs_g": 1.8186,
+        "flops_2x_g": 3.6371,
+        "convention_note": "fvcore counts 1 MAC (multiply-add) as 1 op; flops_2x_g = 2 * macs_g."
+      },
+      "inference": [
+        {
+          "batch_size": 1,
+          "precision": "fp32",
+          "warmup_iters": 50,
+          "measure_iters": 200,
+          "mean_ms_per_batch": 8.9403,
+          "std_ms_per_batch": 2.9386,
+          "median_ms_per_batch": 8.4628,
+          "p95_ms_per_batch": 12.7068,
+          "ms_per_image": 8.9403,
+          "throughput_img_per_sec": 111.85,
+          "peak_vram_mb": 86.51
+        },
+        {
+          "batch_size": 32,
+          "precision": "fp32",
+          "warmup_iters": 20,
+          "measure_iters": 100,
+          "mean_ms_per_batch": 18.244,
+          "std_ms_per_batch": 0.3337,
+          "median_ms_per_batch": 18.22,
+          "p95_ms_per_batch": 18.8252,
+          "ms_per_image": 0.5701,
+          "throughput_img_per_sec": 1754.0,
+          "peak_vram_mb": 273.83
+        },
+        {
+          "batch_size": 64,
+          "precision": "fp32",
+          "warmup_iters": 20,
+          "measure_iters": 100,
+          "mean_ms_per_batch": 39.3064,
+          "std_ms_per_batch": 0.4486,
+          "median_ms_per_batch": 39.3119,
+          "p95_ms_per_batch": 40.0056,
+          "ms_per_image": 0.6142,
+          "throughput_img_per_sec": 1628.23,
+          "peak_vram_mb": 488.21
+        },
+        {
+          "batch_size": 1,
+          "precision": "bfloat16",
+          "warmup_iters": 50,
+          "measure_iters": 200,
+          "mean_ms_per_batch": 7.6816,
+          "std_ms_per_batch": 1.8078,
+          "median_ms_per_batch": 7.3627,
+          "p95_ms_per_batch": 11.2888,
+          "ms_per_image": 7.6816,
+          "throughput_img_per_sec": 130.18,
+          "peak_vram_mb": 69.37
+        },
+        {
+          "batch_size": 32,
+          "precision": "bfloat16",
+          "warmup_iters": 20,
+          "measure_iters": 100,
+          "mean_ms_per_batch": 11.0523,
+          "std_ms_per_batch": 0.2768,
+          "median_ms_per_batch": 10.9875,
+          "p95_ms_per_batch": 11.5651,
+          "ms_per_image": 0.3454,
+          "throughput_img_per_sec": 2895.32,
+          "peak_vram_mb": 190.08
+        },
+        {
+          "batch_size": 64,
+          "precision": "bfloat16",
+          "warmup_iters": 20,
+          "measure_iters": 100,
+          "mean_ms_per_batch": 28.947,
+          "std_ms_per_batch": 0.3924,
+          "median_ms_per_batch": 28.911,
+          "p95_ms_per_batch": 29.5711,
+          "ms_per_image": 0.4523,
+          "throughput_img_per_sec": 2210.94,
+          "peak_vram_mb": 316.71
+        }
+      ],
+      "train_step_vram": [
+        {
+          "batch_size": 64,
+          "precision": "fp32",
+          "peak_train_step_vram_mb": 2788.27
+        },
+        {
+          "batch_size": 64,
+          "precision": "bfloat16",
+          "peak_train_step_vram_mb": 952.63
+        }
+      ]
+    },
+    "vit_small": {
+      "display_name": "ViT-Small/16",
+      "family": "vit",
+      "source": "timm:vit_small_patch16_224.augreg_in1k",
+      "params_total": 21669514,
+      "params_m": 21.6695,
+      "flops": {
+        "macs": 4250294400,
+        "macs_g": 4.2503,
+        "flops_2x_g": 8.5006,
+        "convention_note": "fvcore counts 1 MAC (multiply-add) as 1 op; flops_2x_g = 2 * macs_g."
+      },
+      "inference": [
+        {
+          "batch_size": 1,
+          "precision": "fp32",
+          "warmup_iters": 50,
+          "measure_iters": 200,
+          "mean_ms_per_batch": 13.6205,
+          "std_ms_per_batch": 4.5755,
+          "median_ms_per_batch": 12.5993,
+          "p95_ms_per_batch": 22.3273,
+          "ms_per_image": 13.6205,
+          "throughput_img_per_sec": 73.42,
+          "peak_vram_mb": 103.33
+        },
+        {
+          "batch_size": 32,
+          "precision": "fp32",
+          "warmup_iters": 20,
+          "measure_iters": 100,
+          "mean_ms_per_batch": 62.7474,
+          "std_ms_per_batch": 0.7738,
+          "median_ms_per_batch": 62.594,
+          "p95_ms_per_batch": 64.3615,
+          "ms_per_image": 1.9609,
+          "throughput_img_per_sec": 509.98,
+          "peak_vram_mb": 228.29
+        },
+        {
+          "batch_size": 64,
+          "precision": "fp32",
+          "warmup_iters": 20,
+          "measure_iters": 100,
+          "mean_ms_per_batch": 132.7747,
+          "std_ms_per_batch": 0.9062,
+          "median_ms_per_batch": 132.7508,
+          "p95_ms_per_batch": 134.2136,
+          "ms_per_image": 2.0746,
+          "throughput_img_per_sec": 482.02,
+          "peak_vram_mb": 357.73
+        },
+        {
+          "batch_size": 1,
+          "precision": "bfloat16",
+          "warmup_iters": 50,
+          "measure_iters": 200,
+          "mean_ms_per_batch": 22.9061,
+          "std_ms_per_batch": 7.8359,
+          "median_ms_per_batch": 21.1113,
+          "p95_ms_per_batch": 36.6447,
+          "ms_per_image": 22.9061,
+          "throughput_img_per_sec": 43.66,
+          "peak_vram_mb": 102.74
+        },
+        {
+          "batch_size": 32,
+          "precision": "bfloat16",
+          "warmup_iters": 20,
+          "measure_iters": 100,
+          "mean_ms_per_batch": 24.0829,
+          "std_ms_per_batch": 3.2995,
+          "median_ms_per_batch": 22.5284,
+          "p95_ms_per_batch": 31.3446,
+          "ms_per_image": 0.7526,
+          "throughput_img_per_sec": 1328.74,
+          "peak_vram_mb": 191.35
+        },
+        {
+          "batch_size": 64,
+          "precision": "bfloat16",
+          "warmup_iters": 20,
+          "measure_iters": 100,
+          "mean_ms_per_batch": 48.3821,
+          "std_ms_per_batch": 1.6458,
+          "median_ms_per_batch": 48.0195,
+          "p95_ms_per_batch": 49.8432,
+          "ms_per_image": 0.756,
+          "throughput_img_per_sec": 1322.8,
+          "peak_vram_mb": 283.6
+        }
+      ],
+      "train_step_vram": [
+        {
+          "batch_size": 64,
+          "precision": "fp32",
+          "peak_train_step_vram_mb": 3977.75
+        },
+        {
+          "batch_size": 64,
+          "precision": "bfloat16",
+          "peak_train_step_vram_mb": 2459.09
+        }
+      ]
+    }
+  }
+}
