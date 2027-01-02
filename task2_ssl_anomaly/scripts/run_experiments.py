@@ -57,6 +57,7 @@ def main() -> None:
     p.add_argument("--mvtec-dir", type=str, default=None, help="Optional MVTec AD category path")
     p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--only", nargs="+", default=None, help="Run only specified SSL pretrain run_names")
     p.add_argument("--no-ablations", action="store_true")
     p.add_argument("--no-pretrained", action="store_true", help="Skip downloading pretrained MAE/DINO controls")
     p.add_argument("--skip-existing", action="store_true")
@@ -96,6 +97,9 @@ def main() -> None:
             ]
         else:
             matrix = build_pretrain_matrix(include_ablations=not args.no_ablations)
+            if args.only:
+                allowed = set(args.only)
+                matrix = [m for m in matrix if m["run_name"] in allowed]
 
         for item in matrix:
             run_name = item["run_name"]

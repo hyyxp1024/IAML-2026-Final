@@ -12,13 +12,15 @@ from torchvision.models import resnet18
 
 
 def build_resnet18_encoder() -> tuple[nn.Module, int]:
-    """Build a 96x96-friendly ResNet-18 encoder outputting 512-d pooled features.
+    """Build a 96x96 STL-10-friendly ResNet-18 encoder outputting 512-d pooled features.
 
-    Uses a 3x3 stride-1 stem (instead of 7x7 stride-2 + MaxPool) to preserve spatial detail
-    on 96x96 STL-10 images while keeping exact ResNet-18 residual stages.
+    Uses a 3x3 stride-2 stem without MaxPool so 96x96 inputs progress through
+    48 -> 24 -> 12 -> 6 feature maps (matching standard 224x224 ResNet-18 spatial
+    scale 56 -> 28 -> 14 -> 7 while keeping exact ResNet-18 residual stages and ~4x
+    higher throughput than CIFAR's stride-1 stem).
     """
     m = resnet18(weights=None)
-    m.conv1 = nn.Conv2d(3, 64, kernel_size=3, stride=1, padding=1, bias=False)
+    m.conv1 = nn.Conv2d(3, 64, kernel_size=3, stride=2, padding=1, bias=False)
     m.maxpool = nn.Identity()
     m.fc = nn.Identity()
     return m, 512

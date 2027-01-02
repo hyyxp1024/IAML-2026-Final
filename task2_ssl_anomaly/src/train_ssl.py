@@ -45,6 +45,7 @@ class SSLTrainConfig:
     num_workers: int = -1  # <0 => auto based on host CPU cores
     seed: int = 42
     use_amp: bool = True
+    resume: bool = True
     run_name: str = ""
     data_root: str = str(DEFAULT_DATA_ROOT)
     unlabeled_split_path: str = str(DEFAULT_SPLIT_PATH)
@@ -140,8 +141,27 @@ def run_ssl_pretrain(cfg: SSLTrainConfig) -> dict[str, Any]:
     run_res_dir = ensure_dir(Path(cfg.results_dir) / cfg.run_name)
     run_ckpt_dir = ensure_dir(Path(cfg.checkpoint_dir) / cfg.run_name)
     ckpt_path = run_ckpt_dir / "model.pt"
+    resume_ckpt = run_ckpt_dir / "resume_state.pt"
 
     save_json({"config": asdict(cfg), "system_info": get_system_info()}, run_res_dir / "config.json")
+
+    history: list[dict[str, Any]] = []
+    global_step = 0
+    start_epoch = 1
+    prior_elapsed_sec = 0.0
+
+    if cfg.resume and cfg.max_steps_per_epoch == 0 and resume_ckpt.is_file():
+        st = torch.load(resume_ckpt, map_location=device, weights_only=False)
+        model.load_state_dict(st["model_state_dict"])
+        optimizer.load_state_dict(st["optimizer_state_dict"])
+        if need_scaler and st.get("scaler_state_dict"):
+            scaler.load_state_dict(st["scaler_state_dict"])
+        history = list(st.get("history", []))
+        global_step = int(st.get("global_step", 0))
+        start_epoch = int(st.get("epoch", 0)) + 1
+        prior_elapsed_sec = float(st.get("elapsed_sec", 0.0))
+        print(f"[Task2 SSL] Resuming {cfg.run_name} from epoch {start_epoch - 1}/{cfg.epochs} (step={global_step})")
+
     print(
         f"\n[Task2 SSL] Starting {cfg.run_name} | method={cfg.method} | epochs={cfg.epochs} "
         f"| bs={cfg.batch_size} | lr={cfg.lr:.2e} | device={device} | amp={amp_dtype}"
@@ -150,11 +170,9 @@ def run_ssl_pretrain(cfg: SSLTrainConfig) -> dict[str, Any]:
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
 
-    history: list[dict[str, Any]] = []
-    global_step = 0
     t0_total = time.perf_counter()
 
-    for epoch in range(1, cfg.epochs + 1):
+    for epoch in range(start_epoch, cfg.epochs + 1):
         t_ep = time.perf_counter()
         model.train()
         loss_sum = 0.0
@@ -237,7 +255,21 @@ def run_ssl_pretrain(cfg: SSLTrainConfig) -> dict[str, Any]:
                 f"loss={row['loss']:.4f} | repr_std={row['repr_std']:.4f} ({ep_sec:.1f}s)"
             )
 
-    total_sec = time.perf_counter() - t0_total
+        if cfg.max_steps_per_epoch == 0:
+            torch.save(
+                {
+                    "epoch": epoch,
+                    "global_step": global_step,
+                    "model_state_dict": model.state_dict(),
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "scaler_state_dict": scaler.state_dict() if need_scaler else None,
+                    "history": history,
+                    "elapsed_sec": prior_elapsed_sec + (time.perf_counter() - t0_total),
+                },
+                resume_ckpt,
+            )
+
+    total_sec = prior_elapsed_sec + (time.perf_counter() - t0_total)
     torch.save(
         {
             "method": cfg.method,
@@ -247,6 +279,8 @@ def run_ssl_pretrain(cfg: SSLTrainConfig) -> dict[str, Any]:
         },
         ckpt_path,
     )
+    if resume_ckpt.is_file():
+        resume_ckpt.unlink()
     summary = {
         "run_name": cfg.run_name,
         "method": cfg.method,
@@ -256,12 +290,12 @@ def run_ssl_pretrain(cfg: SSLTrainConfig) -> dict[str, Any]:
         "latent_dim": cfg.latent_dim,
         "epochs": cfg.epochs,
         "batch_size": cfg.batch_size,
-        "final_loss": history[-1]["loss"],
-        "final_recon_mse": history[-1]["recon_mse"],
-        "final_kl_loss": history[-1]["kl_loss"],
-        "final_repr_std": history[-1]["repr_std"],
+        "final_loss": history[-1]["loss"] if history else 0.0,
+        "final_recon_mse": history[-1]["recon_mse"] if history else 0.0,
+        "final_kl_loss": history[-1]["kl_loss"] if history else 0.0,
+        "final_repr_std": history[-1]["repr_std"] if history else 0.0,
         "total_train_time_sec": round(total_sec, 2),
-        "peak_vram_mb": history[-1]["peak_vram_mb"],
+        "peak_vram_mb": max((r["peak_vram_mb"] for r in history), default=0.0),
         "checkpoint": rel_path_str(ckpt_path, PROJECT_ROOT),
     }
     save_json(summary, run_res_dir / "summary.json")
@@ -284,6 +318,7 @@ def parse_args() -> SSLTrainConfig:
     p.add_argument("--num-workers", type=int, default=default_num_workers(4))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--no-amp", action="store_true")
+    p.add_argument("--no-resume", action="store_true")
     p.add_argument("--run-name", type=str, default="")
     p.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT))
     p.add_argument("--unlabeled-split-path", type=str, default=str(DEFAULT_SPLIT_PATH))
@@ -305,6 +340,7 @@ def parse_args() -> SSLTrainConfig:
         num_workers=a.num_workers,
         seed=a.seed,
         use_amp=not a.no_amp,
+        resume=not a.no_resume,
         run_name=a.run_name,
         data_root=a.data_root,
         unlabeled_split_path=a.unlabeled_split_path,
