@@ -1,0 +1,227 @@
+{
+  "dense_subset_count": 862,
+  "models": {
+    "faster_rcnn": {
+      "conf_0p25": {
+        "total_gt": 12032,
+        "total_preds": 14843,
+        "ignored_difficult": 773,
+        "tp": 10615,
+        "duplicate_fp": 214,
+        "localization_err": 1203,
+        "classification_err": 1155,
+        "background_fp": 883,
+        "missed_gt": 1417,
+        "effective_preds": 14070,
+        "conf_thresh": 0.25,
+        "num_images": 4952,
+        "precision": 75.444,
+        "recall": 88.223,
+        "f1": 81.335,
+        "avg_preds_per_img": 2.997,
+        "fp_breakdown_pct": {
+          "duplicate": 6.19,
+          "localization": 34.82,
+          "classification": 33.43,
+          "background": 25.56
+        }
+      },
+      "conf_0p50": {
+        "total_gt": 12032,
+        "total_preds": 13183,
+        "ignored_difficult": 616,
+        "tp": 10332,
+        "duplicate_fp": 113,
+        "localization_err": 808,
+        "classification_err": 677,
+        "background_fp": 637,
+        "missed_gt": 1700,
+        "effective_preds": 12567,
+        "conf_thresh": 0.5,
+        "num_images": 4952,
+        "precision": 82.215,
+        "recall": 85.871,
+        "f1": 84.003,
+        "avg_preds_per_img": 2.662,
+        "fp_breakdown_pct": {
+          "duplicate": 5.06,
+          "localization": 36.15,
+          "classification": 30.29,
+          "background": 28.5
+        }
+      },
+      "dense_conf_0p25": {
+        "total_gt": 5097,
+        "total_preds": 5693,
+        "ignored_difficult": 291,
+        "tp": 4325,
+        "duplicate_fp": 94,
+        "localization_err": 534,
+        "classification_err": 264,
+        "background_fp": 185,
+        "missed_gt": 772,
+        "effective_preds": 5402,
+        "conf_thresh": 0.25,
+        "num_images": 862,
+        "precision": 80.063,
+        "recall": 84.854,
+        "f1": 82.389,
+        "avg_preds_per_img": 6.604,
+        "fp_breakdown_pct": {
+          "duplicate": 8.73,
+          "localization": 49.58,
+          "classification": 24.51,
+          "background": 17.18
+        }
+      }
+    },
+    "yolov8s": {
+      "conf_0p25": {
+        "total_gt": 12032,
+        "total_preds": 14029,
+        "ignored_difficult": 841,
+        "tp": 10220,
+        "duplicate_fp": 380,
+        "localization_err": 773,
+        "classification_err": 721,
+        "background_fp": 1094,
+        "missed_gt": 1812,
+        "effective_preds": 13188,
+        "conf_thresh": 0.25,
+        "num_images": 4952,
+        "precision": 77.495,
+        "recall": 84.94,
+        "f1": 81.047,
+        "avg_preds_per_img": 2.833,
+        "fp_breakdown_pct": {
+          "duplicate": 12.8,
+          "localization": 26.04,
+          "classification": 24.29,
+          "background": 36.86
+        }
+      },
+      "conf_0p50": {
+        "total_gt": 12032,
+        "total_preds": 10333,
+        "ignored_difficult": 348,
+        "tp": 9003,
+        "duplicate_fp": 57,
+        "localization_err": 287,
+        "classification_err": 302,
+        "background_fp": 336,
+        "missed_gt": 3029,
+        "effective_preds": 9985,
+        "conf_thresh": 0.5,
+        "num_images": 4952,
+        "precision": 90.165,
+        "recall": 74.825,
+        "f1": 81.782,
+        "avg_preds_per_img": 2.087,
+        "fp_breakdown_pct": {
+          "duplicate": 5.8,
+          "localization": 29.23,
+          "classification": 30.75,
+          "background": 34.22
+        }
+      },
+      "dense_conf_0p25": {
+        "total_gt": 5097,
+        "total_preds": 5541,
+        "ignored_difficult": 305,
+        "tp": 4233,
+        "duplicate_fp": 194,
+        "localization_err": 404,
+        "classification_err": 143,
+        "background_fp": 262,
+        "missed_gt": 864,
+        "effective_preds": 5236,
+        "conf_thresh": 0.25,
+        "num_images": 862,
+        "precision": 80.844,
+        "recall": 83.049,
+        "f1": 81.932,
+        "avg_preds_per_img": 6.428,
+        "fp_breakdown_pct": {
+          "duplicate": 19.34,
+          "localization": 40.28,
+          "classification": 14.26,
+          "background": 26.12
+        }
+      }
+    },
+    "detr": {
+      "conf_0p25": {
+        "total_gt": 12032,
+        "total_preds": 25360,
+        "ignored_difficult": 1331,
+        "tp": 6972,
+        "duplicate_fp": 1866,
+        "localization_err": 7144,
+        "classification_err": 1371,
+        "background_fp": 6676,
+        "missed_gt": 5060,
+        "effective_preds": 24029,
+        "conf_thresh": 0.25,
+        "num_images": 4952,
+        "precision": 29.015,
+        "recall": 57.945,
+        "f1": 38.668,
+        "avg_preds_per_img": 5.121,
+        "fp_breakdown_pct": {
+          "duplicate": 10.94,
+          "localization": 41.88,
+          "classification": 8.04,
+          "background": 39.14
+        }
+      },
+      "conf_0p50": {
+        "total_gt": 12032,
+        "total_preds": 19101,
+        "ignored_difficult": 966,
+        "tp": 6768,
+        "duplicate_fp": 1006,
+        "localization_err": 5231,
+        "classification_err": 800,
+        "background_fp": 4330,
+        "missed_gt": 5264,
+        "effective_preds": 18135,
+        "conf_thresh": 0.5,
+        "num_images": 4952,
+        "precision": 37.32,
+        "recall": 56.25,
+        "f1": 44.87,
+        "avg_preds_per_img": 3.857,
+        "fp_breakdown_pct": {
+          "duplicate": 8.85,
+          "localization": 46.02,
+          "classification": 7.04,
+          "background": 38.09
+        }
+      },
+      "dense_conf_0p25": {
+        "total_gt": 5097,
+        "total_preds": 11086,
+        "ignored_difficult": 535,
+        "tp": 2570,
+        "duplicate_fp": 924,
+        "localization_err": 3906,
+        "classification_err": 558,
+        "background_fp": 2593,
+        "missed_gt": 2527,
+        "effective_preds": 10551,
+        "conf_thresh": 0.25,
+        "num_images": 862,
+        "precision": 24.358,
+        "recall": 50.422,
+        "f1": 32.848,
+        "avg_preds_per_img": 12.861,
+        "fp_breakdown_pct": {
+          "duplicate": 11.58,
+          "localization": 48.94,
+          "classification": 6.99,
+          "background": 32.49
+        }
+      }
+    }
+  }
+}

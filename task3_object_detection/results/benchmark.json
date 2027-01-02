@@ -1,0 +1,65 @@
+{
+  "system_info": {
+    "os": "Linux-6.18.67+-x86_64-with-glibc2.39",
+    "python_version": "3.13.16",
+    "torch_version": "2.11.0+cu130",
+    "cuda_available": true,
+    "cuda_version": "13.0",
+    "cudnn_version": 92700,
+    "cpu_count": 4,
+    "gpu_name": "Tesla T4",
+    "gpu_total_memory_mb": 14911.69,
+    "gpu_compute_capability": "7.5",
+    "bf16_supported": true,
+    "bf16_native_supported": false
+  },
+  "uniform_img_size": 640,
+  "timing_protocol": "BS=1 FP32 end-to-end (including NMS / post-processing) at actual eval resolution, plus uniform 640x640 comparison.",
+  "detectors": {
+    "faster_rcnn": {
+      "display_name": "Faster R-CNN (ResNet50-FPN-v2)",
+      "eval_resolution": "800x800 (GeneralizedRCNNTransform default)",
+      "includes_postprocess": true,
+      "params_total": 43353528,
+      "params_m": 43.354,
+      "macs_g": 280.472,
+      "flops_2x_g": 560.944,
+      "mean_ms": 166.834,
+      "std_ms": 3.316,
+      "fps": 5.99,
+      "peak_vram_mb": 681.21,
+      "uniform_640": {
+        "macs_g": 207.668,
+        "flops_2x_g": 415.336,
+        "mean_ms": 129.686,
+        "std_ms": 2.595,
+        "fps": 7.71,
+        "peak_vram_mb": 618.42
+      }
+    },
+    "yolov8s": {
+      "error": "cannot import name 'non_max_suppression' from 'ultralytics.utils.ops' (/usr/local/lib/python3.13/dist-packages/ultralytics/utils/ops.py)"
+    },
+    "detr": {
+      "display_name": "DETR (ResNet-50)",
+      "eval_resolution": "600x800 (DetrImageProcessor shortest=600, longest=800)",
+      "includes_postprocess": true,
+      "params_total": 41506521,
+      "params_m": 41.507,
+      "macs_g": 44.622,
+      "flops_2x_g": 89.244,
+      "mean_ms": 50.664,
+      "std_ms": 0.521,
+      "fps": 19.74,
+      "peak_vram_mb": 309.73,
+      "uniform_640": {
+        "macs_g": 37.922,
+        "flops_2x_g": 75.844,
+        "mean_ms": 45.713,
+        "std_ms": 0.551,
+        "fps": 21.88,
+        "peak_vram_mb": 292.58
+      }
+    }
+  }
+}

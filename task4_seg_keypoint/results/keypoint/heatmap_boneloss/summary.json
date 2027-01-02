@@ -1,0 +1,154 @@
+{
+  "run_name": "heatmap_boneloss",
+  "mode": "heatmap",
+  "use_flip_swap": false,
+  "bone_loss_weight": 0.001,
+  "params_total": 15376721,
+  "epochs": 35,
+  "total_train_time_sec": 866.5,
+  "metrics": {
+    "num_instances": 1056,
+    "pck_normalization": "original_image_tight_bbox_diagonal",
+    "oks_scale_source": "exact_coco_gt_segmentation_area",
+    "PCK@0.05": 64.514,
+    "PCK@0.10": 81.896,
+    "PCK_maxside@0.05": 59.695,
+    "PCK_maxside@0.10": 78.874,
+    "OKS_mean": 65.877,
+    "OKS_AP_50": 79.64,
+    "OKS_AP_75": 41.098,
+    "OKS_AP_50_95": 43.21,
+    "per_part": {
+      "head": {
+        "PCK@0.05": 91.414,
+        "PCK@0.10": 96.971
+      },
+      "torso": {
+        "PCK@0.05": 61.395,
+        "PCK@0.10": 82.574
+      },
+      "elbows_knees": {
+        "PCK@0.05": 53.797,
+        "PCK@0.10": 75.31
+      },
+      "wrists_ankles": {
+        "PCK@0.05": 48.203,
+        "PCK@0.10": 69.95
+      },
+      "wrists": {
+        "PCK@0.05": 43.985,
+        "PCK@0.10": 68.108
+      },
+      "ankles": {
+        "PCK@0.05": 53.879,
+        "PCK@0.10": 72.428
+      }
+    },
+    "per_joint": [
+      {
+        "id": 0,
+        "name": "nose",
+        "PCK@0.05": 91.822,
+        "PCK@0.10": 97.398
+      },
+      {
+        "id": 1,
+        "name": "left_eye",
+        "PCK@0.05": 92.561,
+        "PCK@0.10": 97.282
+      },
+      {
+        "id": 2,
+        "name": "right_eye",
+        "PCK@0.05": 92.735,
+        "PCK@0.10": 97.436
+      },
+      {
+        "id": 3,
+        "name": "left_ear",
+        "PCK@0.05": 89.796,
+        "PCK@0.10": 96.429
+      },
+      {
+        "id": 4,
+        "name": "right_ear",
+        "PCK@0.05": 89.587,
+        "PCK@0.10": 96.033
+      },
+      {
+        "id": 5,
+        "name": "left_shoulder",
+        "PCK@0.05": 70.565,
+        "PCK@0.10": 88.791
+      },
+      {
+        "id": 6,
+        "name": "right_shoulder",
+        "PCK@0.05": 74.783,
+        "PCK@0.10": 88.599
+      },
+      {
+        "id": 7,
+        "name": "left_elbow",
+        "PCK@0.05": 53.571,
+        "PCK@0.10": 77.304
+      },
+      {
+        "id": 8,
+        "name": "right_elbow",
+        "PCK@0.05": 57.474,
+        "PCK@0.10": 77.984
+      },
+      {
+        "id": 9,
+        "name": "left_wrist",
+        "PCK@0.05": 42.025,
+        "PCK@0.10": 67.089
+      },
+      {
+        "id": 10,
+        "name": "right_wrist",
+        "PCK@0.05": 45.906,
+        "PCK@0.10": 69.107
+      },
+      {
+        "id": 11,
+        "name": "left_hip",
+        "PCK@0.05": 49.632,
+        "PCK@0.10": 76.656
+      },
+      {
+        "id": 12,
+        "name": "right_hip",
+        "PCK@0.05": 48.801,
+        "PCK@0.10": 75.287
+      },
+      {
+        "id": 13,
+        "name": "left_knee",
+        "PCK@0.05": 52.758,
+        "PCK@0.10": 73.126
+      },
+      {
+        "id": 14,
+        "name": "right_knee",
+        "PCK@0.05": 50.635,
+        "PCK@0.10": 71.791
+      },
+      {
+        "id": 15,
+        "name": "left_ankle",
+        "PCK@0.05": 54.746,
+        "PCK@0.10": 73.051
+      },
+      {
+        "id": 16,
+        "name": "right_ankle",
+        "PCK@0.05": 53.02,
+        "PCK@0.10": 71.812
+      }
+    ],
+    "inference_ms_per_person": 0.778
+  },
+  "checkpoint": "outputs/task4/checkpoints/keypoint/heatmap_boneloss/best.pt"
+}

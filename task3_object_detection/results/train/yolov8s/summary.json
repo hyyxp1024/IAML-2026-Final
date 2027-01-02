@@ -1,0 +1,28 @@
+{
+  "model": "yolov8s",
+  "display_name": "YOLOv8s",
+  "base_weights": "yolov8s.pt",
+  "epochs": 30,
+  "imgsz": 640,
+  "seed": 42,
+  "model_selection_protocol": "val_split_best_checkpoint_single_test_eval",
+  "total_train_time_sec": 1796.32,
+  "num_test_predictions": 681175,
+  "checkpoint": "outputs/task3/checkpoints/yolov8s/run/weights/best.pt",
+  "coco_predictions": "outputs/task3/predictions/yolov8s_test_coco.json",
+  "raw_predictions": "outputs/task3/predictions/yolov8s_test_raw.json",
+  "system_info": {
+    "os": "Linux-6.18.67+-x86_64-with-glibc2.39",
+    "python_version": "3.13.16",
+    "torch_version": "2.11.0+cu130",
+    "cuda_available": true,
+    "cuda_version": "13.0",
+    "cudnn_version": 92700,
+    "cpu_count": 4,
+    "gpu_name": "Tesla T4",
+    "gpu_total_memory_mb": 14911.69,
+    "gpu_compute_capability": "7.5",
+    "bf16_supported": true,
+    "bf16_native_supported": false
+  }
+}

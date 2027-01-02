@@ -1,0 +1,38 @@
+{
+  "run_name": "deeplabv3_r50_rates_6_12_18",
+  "arch": "deeplabv3_r50",
+  "display_name": "DeepLabV3-R50 (rates=(6, 12, 18))",
+  "family": "cnn",
+  "atrous_rates": [
+    6,
+    12,
+    18
+  ],
+  "params_total": 39633986,
+  "epochs": 20,
+  "img_size": 256,
+  "total_train_time_sec": 1023.08,
+  "metrics": {
+    "mIoU": 87.634,
+    "person_IoU": 79.729,
+    "bg_IoU": 95.54,
+    "dice": 88.721,
+    "boundary_f1": 71.428,
+    "num_images": 500,
+    "batched_ms_per_img": 5.63,
+    "inference_ms_per_img": 12.194,
+    "bs1_inference_ms_per_img": 12.194
+  },
+  "densecrf_metrics": {
+    "mIoU": 87.981,
+    "person_IoU": 80.266,
+    "bg_IoU": 95.696,
+    "dice": 89.053,
+    "boundary_f1": 72.156,
+    "num_images": 500,
+    "crf_backend": "pytorch_bilateral_meanfield_crf",
+    "crf_extra_ms_per_img": 20.674,
+    "total_ms_per_img": 32.868
+  },
+  "checkpoint": "outputs/task4/checkpoints/seg/deeplabv3_r50_rates_6_12_18/best.pt"
+}

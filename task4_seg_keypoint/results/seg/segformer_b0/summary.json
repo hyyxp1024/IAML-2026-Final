@@ -1,0 +1,23 @@
+{
+  "run_name": "segformer_b0",
+  "arch": "segformer_b0",
+  "display_name": "SegFormer-B0",
+  "family": "transformer",
+  "params_total": 3714658,
+  "epochs": 25,
+  "img_size": 256,
+  "total_train_time_sec": 544.25,
+  "metrics": {
+    "mIoU": 85.01,
+    "person_IoU": 75.62,
+    "bg_IoU": 94.399,
+    "dice": 86.118,
+    "boundary_f1": 65.417,
+    "num_images": 500,
+    "batched_ms_per_img": 2.389,
+    "inference_ms_per_img": 12.216,
+    "bs1_inference_ms_per_img": 12.216
+  },
+  "densecrf_metrics": null,
+  "checkpoint": "outputs/task4/checkpoints/seg/segformer_b0/best.pt"
+}

@@ -1,0 +1,111 @@
+{
+  "system_info": {
+    "os": "Linux-6.18.67+-x86_64-with-glibc2.39",
+    "python_version": "3.13.16",
+    "torch_version": "2.11.0+cu130",
+    "cuda_available": true,
+    "cuda_version": "13.0",
+    "cudnn_version": 92700,
+    "cpu_count": 4,
+    "gpu_name": "Tesla T4",
+    "gpu_total_memory_mb": 14911.69,
+    "gpu_compute_capability": "7.5",
+    "bf16_supported": true,
+    "bf16_native_supported": false
+  },
+  "seed": 42,
+  "models": {
+    "keypoint_resnet18_heatmap": {
+      "model": "ResNet-18 Heatmap Keypoint",
+      "input_shape": [
+        1,
+        3,
+        256,
+        192
+      ],
+      "onnx_fp32_size_mb": 58.66,
+      "onnx_int8_size_mb": 14.8,
+      "gpu_pytorch": {
+        "fp32": {
+          "latency_ms": 4.2159,
+          "peak_vram_mb": 66.0,
+          "PCK@0.05": 67.303,
+          "PCK@0.10": 83.866,
+          "OKS_AP": 47.566
+        },
+        "fp16": {
+          "latency_ms": 3.4187,
+          "peak_vram_mb": 45.14,
+          "PCK@0.05": 67.273,
+          "PCK@0.10": 83.873,
+          "OKS_AP": 47.557
+        },
+        "speedup_fp16_vs_fp32": 1.233,
+        "delta_PCK@0.05": -0.03
+      },
+      "cpu_onnx": {
+        "fp32": {
+          "latency_ms": 34.4172,
+          "PCK@0.05": 67.303,
+          "PCK@0.10": 83.866,
+          "OKS_AP": 47.566
+        },
+        "int8": {
+          "latency_ms": 34.9766,
+          "PCK@0.05": 66.845,
+          "PCK@0.10": 83.55,
+          "OKS_AP": 46.922
+        },
+        "speedup_int8_vs_fp32": 0.984,
+        "size_compression_ratio": 3.964,
+        "delta_PCK@0.05": -0.458
+      }
+    },
+    "seg_unet_resnet18": {
+      "model": "U-Net (ResNet-18) Segmentation",
+      "input_shape": [
+        1,
+        3,
+        256,
+        256
+      ],
+      "onnx_fp32_size_mb": 54.62,
+      "onnx_int8_size_mb": 13.8,
+      "gpu_pytorch": {
+        "fp32": {
+          "latency_ms": 7.0128,
+          "peak_vram_mb": 77.01,
+          "mIoU": 85.494,
+          "dice": 86.575,
+          "boundary_f1": 70.059
+        },
+        "fp16": {
+          "latency_ms": 4.3205,
+          "peak_vram_mb": 43.76,
+          "mIoU": 85.495,
+          "dice": 86.576,
+          "boundary_f1": 70.063
+        },
+        "speedup_fp16_vs_fp32": 1.623,
+        "delta_mIoU": 0.001
+      },
+      "cpu_onnx": {
+        "fp32": {
+          "latency_ms": 48.301,
+          "mIoU": 85.494,
+          "dice": 86.575,
+          "boundary_f1": 70.059
+        },
+        "int8": {
+          "latency_ms": 35.5044,
+          "mIoU": 85.007,
+          "dice": 86.046,
+          "boundary_f1": 69.539
+        },
+        "speedup_int8_vs_fp32": 1.36,
+        "size_compression_ratio": 3.958,
+        "delta_mIoU": -0.487
+      }
+    }
+  }
+}

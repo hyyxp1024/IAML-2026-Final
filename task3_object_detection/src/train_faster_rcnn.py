@@ -124,6 +124,8 @@ def train_faster_rcnn(
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
     set_seed(seed, deterministic=False)
+    # VOC2007 batches have variable padded (H, W) shapes; disable cuDNN autotuner overhead
+    torch.backends.cudnn.benchmark = False
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp_enabled, amp_dtype, need_scaler = get_amp_config(device, use_amp=True)
 

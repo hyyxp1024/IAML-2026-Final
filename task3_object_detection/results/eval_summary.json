@@ -1,0 +1,407 @@
+{
+  "gt_json": "data/voc2007/coco_annotations/voc2007_test.json",
+  "detectors": {
+    "faster_rcnn": {
+      "num_predictions": 70574,
+      "mAP_50_95": 62.052,
+      "mAP_50": 87.008,
+      "mAP_75": 69.703,
+      "AP_S": 39.358,
+      "AP_M": 49.542,
+      "AP_L": 66.229,
+      "AR_1": 51.33,
+      "AR_10": 71.639,
+      "AR_100": 72.369,
+      "per_class": [
+        {
+          "category_id": 1,
+          "name": "aeroplane",
+          "AP_50_95": 67.124,
+          "AP_50": 92.313
+        },
+        {
+          "category_id": 2,
+          "name": "bicycle",
+          "AP_50_95": 66.413,
+          "AP_50": 92.403
+        },
+        {
+          "category_id": 3,
+          "name": "bird",
+          "AP_50_95": 58.026,
+          "AP_50": 86.994
+        },
+        {
+          "category_id": 4,
+          "name": "boat",
+          "AP_50_95": 49.156,
+          "AP_50": 83.194
+        },
+        {
+          "category_id": 5,
+          "name": "bottle",
+          "AP_50_95": 53.645,
+          "AP_50": 78.235
+        },
+        {
+          "category_id": 6,
+          "name": "bus",
+          "AP_50_95": 78.573,
+          "AP_50": 92.482
+        },
+        {
+          "category_id": 7,
+          "name": "car",
+          "AP_50_95": 73.953,
+          "AP_50": 94.347
+        },
+        {
+          "category_id": 8,
+          "name": "cat",
+          "AP_50_95": 65.478,
+          "AP_50": 90.463
+        },
+        {
+          "category_id": 9,
+          "name": "chair",
+          "AP_50_95": 49.337,
+          "AP_50": 75.927
+        },
+        {
+          "category_id": 10,
+          "name": "cow",
+          "AP_50_95": 66.611,
+          "AP_50": 91.761
+        },
+        {
+          "category_id": 11,
+          "name": "diningtable",
+          "AP_50_95": 59.689,
+          "AP_50": 83.977
+        },
+        {
+          "category_id": 12,
+          "name": "dog",
+          "AP_50_95": 63.64,
+          "AP_50": 90.043
+        },
+        {
+          "category_id": 13,
+          "name": "horse",
+          "AP_50_95": 72.279,
+          "AP_50": 94.459
+        },
+        {
+          "category_id": 14,
+          "name": "motorbike",
+          "AP_50_95": 63.829,
+          "AP_50": 92.708
+        },
+        {
+          "category_id": 15,
+          "name": "person",
+          "AP_50_95": 63.371,
+          "AP_50": 92.624
+        },
+        {
+          "category_id": 16,
+          "name": "pottedplant",
+          "AP_50_95": 34.481,
+          "AP_50": 62.188
+        },
+        {
+          "category_id": 17,
+          "name": "sheep",
+          "AP_50_95": 61.303,
+          "AP_50": 87.292
+        },
+        {
+          "category_id": 18,
+          "name": "sofa",
+          "AP_50_95": 64.358,
+          "AP_50": 83.629
+        },
+        {
+          "category_id": 19,
+          "name": "train",
+          "AP_50_95": 65.592,
+          "AP_50": 89.506
+        },
+        {
+          "category_id": 20,
+          "name": "tvmonitor",
+          "AP_50_95": 64.19,
+          "AP_50": 85.616
+        }
+      ]
+    },
+    "yolov8s": {
+      "num_predictions": 681175,
+      "mAP_50_95": 62.964,
+      "mAP_50": 83.836,
+      "mAP_75": 70.826,
+      "AP_S": 31.614,
+      "AP_M": 52.063,
+      "AP_L": 67.323,
+      "AR_1": 50.792,
+      "AR_10": 74.723,
+      "AR_100": 76.891,
+      "per_class": [
+        {
+          "category_id": 1,
+          "name": "aeroplane",
+          "AP_50_95": 66.642,
+          "AP_50": 90.875
+        },
+        {
+          "category_id": 2,
+          "name": "bicycle",
+          "AP_50_95": 66.869,
+          "AP_50": 89.804
+        },
+        {
+          "category_id": 3,
+          "name": "bird",
+          "AP_50_95": 60.527,
+          "AP_50": 84.392
+        },
+        {
+          "category_id": 4,
+          "name": "boat",
+          "AP_50_95": 49.931,
+          "AP_50": 73.419
+        },
+        {
+          "category_id": 5,
+          "name": "bottle",
+          "AP_50_95": 56.714,
+          "AP_50": 79.731
+        },
+        {
+          "category_id": 6,
+          "name": "bus",
+          "AP_50_95": 74.511,
+          "AP_50": 86.32
+        },
+        {
+          "category_id": 7,
+          "name": "car",
+          "AP_50_95": 75.191,
+          "AP_50": 94.269
+        },
+        {
+          "category_id": 8,
+          "name": "cat",
+          "AP_50_95": 66.09,
+          "AP_50": 85.32
+        },
+        {
+          "category_id": 9,
+          "name": "chair",
+          "AP_50_95": 52.806,
+          "AP_50": 76.441
+        },
+        {
+          "category_id": 10,
+          "name": "cow",
+          "AP_50_95": 69.515,
+          "AP_50": 90.968
+        },
+        {
+          "category_id": 11,
+          "name": "diningtable",
+          "AP_50_95": 60.407,
+          "AP_50": 77.39
+        },
+        {
+          "category_id": 12,
+          "name": "dog",
+          "AP_50_95": 63.979,
+          "AP_50": 84.171
+        },
+        {
+          "category_id": 13,
+          "name": "horse",
+          "AP_50_95": 70.784,
+          "AP_50": 89.388
+        },
+        {
+          "category_id": 14,
+          "name": "motorbike",
+          "AP_50_95": 59.953,
+          "AP_50": 88.057
+        },
+        {
+          "category_id": 15,
+          "name": "person",
+          "AP_50_95": 68.058,
+          "AP_50": 92.593
+        },
+        {
+          "category_id": 16,
+          "name": "pottedplant",
+          "AP_50_95": 36.893,
+          "AP_50": 59.821
+        },
+        {
+          "category_id": 17,
+          "name": "sheep",
+          "AP_50_95": 67.18,
+          "AP_50": 86.473
+        },
+        {
+          "category_id": 18,
+          "name": "sofa",
+          "AP_50_95": 64.395,
+          "AP_50": 77.67
+        },
+        {
+          "category_id": 19,
+          "name": "train",
+          "AP_50_95": 65.885,
+          "AP_50": 86.092
+        },
+        {
+          "category_id": 20,
+          "name": "tvmonitor",
+          "AP_50_95": 62.958,
+          "AP_50": 83.529
+        }
+      ]
+    },
+    "detr": {
+      "num_predictions": 279358,
+      "mAP_50_95": 16.109,
+      "mAP_50": 38.175,
+      "mAP_75": 10.537,
+      "AP_S": 1.985,
+      "AP_M": 4.799,
+      "AP_L": 21.606,
+      "AR_1": 24.422,
+      "AR_10": 35.629,
+      "AR_100": 39.437,
+      "per_class": [
+        {
+          "category_id": 1,
+          "name": "aeroplane",
+          "AP_50_95": 13.863,
+          "AP_50": 36.775
+        },
+        {
+          "category_id": 2,
+          "name": "bicycle",
+          "AP_50_95": 13.004,
+          "AP_50": 29.979
+        },
+        {
+          "category_id": 3,
+          "name": "bird",
+          "AP_50_95": 14.304,
+          "AP_50": 35.322
+        },
+        {
+          "category_id": 4,
+          "name": "boat",
+          "AP_50_95": 9.276,
+          "AP_50": 25.759
+        },
+        {
+          "category_id": 5,
+          "name": "bottle",
+          "AP_50_95": 9.219,
+          "AP_50": 23.801
+        },
+        {
+          "category_id": 6,
+          "name": "bus",
+          "AP_50_95": 25.134,
+          "AP_50": 54.781
+        },
+        {
+          "category_id": 7,
+          "name": "car",
+          "AP_50_95": 14.898,
+          "AP_50": 36.76
+        },
+        {
+          "category_id": 8,
+          "name": "cat",
+          "AP_50_95": 27.557,
+          "AP_50": 63.477
+        },
+        {
+          "category_id": 9,
+          "name": "chair",
+          "AP_50_95": 9.442,
+          "AP_50": 23.35
+        },
+        {
+          "category_id": 10,
+          "name": "cow",
+          "AP_50_95": 17.365,
+          "AP_50": 33.972
+        },
+        {
+          "category_id": 11,
+          "name": "diningtable",
+          "AP_50_95": 20.295,
+          "AP_50": 39.564
+        },
+        {
+          "category_id": 12,
+          "name": "dog",
+          "AP_50_95": 23.814,
+          "AP_50": 59.534
+        },
+        {
+          "category_id": 13,
+          "name": "horse",
+          "AP_50_95": 12.884,
+          "AP_50": 37.541
+        },
+        {
+          "category_id": 14,
+          "name": "motorbike",
+          "AP_50_95": 17.19,
+          "AP_50": 45.592
+        },
+        {
+          "category_id": 15,
+          "name": "person",
+          "AP_50_95": 15.603,
+          "AP_50": 40.028
+        },
+        {
+          "category_id": 16,
+          "name": "pottedplant",
+          "AP_50_95": 9.443,
+          "AP_50": 26.236
+        },
+        {
+          "category_id": 17,
+          "name": "sheep",
+          "AP_50_95": 10.152,
+          "AP_50": 20.283
+        },
+        {
+          "category_id": 18,
+          "name": "sofa",
+          "AP_50_95": 23.445,
+          "AP_50": 45.109
+        },
+        {
+          "category_id": 19,
+          "name": "train",
+          "AP_50_95": 17.231,
+          "AP_50": 47.461
+        },
+        {
+          "category_id": 20,
+          "name": "tvmonitor",
+          "AP_50_95": 18.06,
+          "AP_50": 38.175
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "model": "detr",
+  "display_name": "DETR (ResNet-50)",
+  "base_model": "facebook/detr-resnet-50",
+  "epochs": 20,
+  "best_epoch": 19,
+  "best_val_mAP_50_95": 24.231,
+  "seed": 42,
+  "model_selection_protocol": "val_split_best_checkpoint_single_test_eval",
+  "amp_dtype": "torch.float16",
+  "final_train_loss": 0.56789,
+  "total_train_time_sec": 9541.71,
+  "peak_train_vram_mb": 4139.29,
+  "num_test_predictions": 279358,
+  "checkpoint_dir": "outputs/task3/checkpoints/detr",
+  "coco_predictions": "outputs/task3/predictions/detr_test_coco.json",
+  "query_stats_npz": "outputs/task3/detr_queries/query_stats.npz",
+  "system_info": {
+    "os": "Linux-6.18.67+-x86_64-with-glibc2.39",
+    "python_version": "3.13.16",
+    "torch_version": "2.11.0+cu130",
+    "cuda_available": true,
+    "cuda_version": "13.0",
+    "cudnn_version": 92700,
+    "cpu_count": 4,
+    "gpu_name": "Tesla T4",
+    "gpu_total_memory_mb": 14911.69,
+    "gpu_compute_capability": "7.5",
+    "bf16_supported": true,
+    "bf16_native_supported": false
+  }
+}

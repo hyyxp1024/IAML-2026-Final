@@ -95,6 +95,27 @@ def _detr_train_loss(
     return model(pixel_values=pixel_values, pixel_mask=pixel_mask, labels=labels).loss
 
 
+def _effective_target_sizes(
+    orig_sizes: list[tuple[int, int]], pixel_mask: torch.Tensor, device: torch.device
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Compute padded-canvas target sizes & per-image unpadding scales from pixel_mask.
+
+    DetrImageProcessor pads mixed-aspect batches to (H_pad, W_pad) and normalizes GT boxes
+    relative to (H_pad, W_pad). Rescaling target_sizes by (H_pad / valid_h, W_pad / valid_w)
+    recovers exact original-image pixel coordinates, and scaling pred_boxes cxcywh by
+    (W_pad / valid_w, H_pad / valid_h) aligns exported query stats to the unpadded [0, 1] image.
+    """
+    h_pad = float(pixel_mask.shape[-2])
+    w_pad = float(pixel_mask.shape[-1])
+    valid_h = pixel_mask[:, :, 0].sum(dim=1).to(device=device, dtype=torch.float32).clamp(min=1.0)
+    valid_w = pixel_mask[:, 0, :].sum(dim=1).to(device=device, dtype=torch.float32).clamp(min=1.0)
+    scale_h = h_pad / valid_h  # (B,) >= 1.0
+    scale_w = w_pad / valid_w  # (B,) >= 1.0
+    orig_t = torch.tensor(orig_sizes, device=device, dtype=torch.float32)  # (B, 2) [orig_h, orig_w]
+    eff_sizes = torch.stack([orig_t[:, 0] * scale_h, orig_t[:, 1] * scale_w], dim=1)
+    return eff_sizes, scale_w, scale_h
+
+
 @torch.inference_mode()
 def _collect_detr_predictions(
     model: DetrForObjectDetection,
@@ -117,15 +138,20 @@ def _collect_detr_predictions(
             outputs = model(pixel_values=pixel_values, pixel_mask=pixel_mask)
         outputs.logits = outputs.logits.float()
         outputs.pred_boxes = outputs.pred_boxes.float()
-        target_sizes = torch.tensor(batch["orig_sizes"], device=device, dtype=torch.long)
+        target_sizes, _, _ = _effective_target_sizes(batch["orig_sizes"], pixel_mask, device)
         processed = processor.post_process_object_detection(outputs, threshold=0.001, target_sizes=target_sizes)
-        for res, img_id in zip(processed, batch["image_ids"]):
+        for res, img_id, (orig_h, orig_w) in zip(processed, batch["image_ids"], batch["orig_sizes"]):
             seen_ids.append(int(img_id))
             boxes = res["boxes"].float().cpu().tolist()
             scores = res["scores"].float().cpu().tolist()
             labels = res["labels"].cpu().tolist()
             for b, s, l in zip(boxes, scores, labels):
-                x1, y1, x2, y2 = b
+                x1 = max(0.0, min(float(orig_w), b[0]))
+                y1 = max(0.0, min(float(orig_h), b[1]))
+                x2 = max(0.0, min(float(orig_w), b[2]))
+                y2 = max(0.0, min(float(orig_h), b[3]))
+                if x2 <= x1 or y2 <= y1:
+                    continue
                 coco_preds.append(
                     {
                         "image_id": int(img_id),
@@ -172,19 +198,29 @@ def export_detr_predictions_and_queries(
         fg_probs = probs[:, :, :-1]  # (B, 100, 20)
         max_fg_scores, max_fg_labels = fg_probs.max(dim=-1)
 
+        target_sizes, scale_w, scale_h = _effective_target_sizes(batch["orig_sizes"], pixel_mask, device)
+
+        # Un-pad normalized pred_boxes back to each image's unpadded [0, 1] coordinate frame
+        unpad_scale = torch.stack([scale_w, scale_h, scale_w, scale_h], dim=-1).unsqueeze(1)  # (B, 1, 4)
+        boxes_unpadded = (outputs.pred_boxes.float() * unpad_scale).clamp(0.0, 1.0)
+
         all_img_ids.extend(batch["image_ids"])
-        all_boxes_norm.append(outputs.pred_boxes.float().cpu().numpy())
+        all_boxes_norm.append(boxes_unpadded.cpu().numpy())
         all_fg_scores.append(max_fg_scores.cpu().numpy())
         all_fg_labels.append(max_fg_labels.cpu().numpy().astype(np.int64))
 
-        target_sizes = torch.tensor(batch["orig_sizes"], device=device, dtype=torch.long)
         processed = processor.post_process_object_detection(outputs, threshold=0.001, target_sizes=target_sizes)
-        for res, img_id in zip(processed, batch["image_ids"]):
+        for res, img_id, (orig_h, orig_w) in zip(processed, batch["image_ids"], batch["orig_sizes"]):
             boxes = res["boxes"].float().cpu().tolist()
             scores = res["scores"].float().cpu().tolist()
             labels = res["labels"].cpu().tolist()
             for b, s, l in zip(boxes, scores, labels):
-                x1, y1, x2, y2 = b
+                x1 = max(0.0, min(float(orig_w), b[0]))
+                y1 = max(0.0, min(float(orig_h), b[1]))
+                x2 = max(0.0, min(float(orig_w), b[2]))
+                y2 = max(0.0, min(float(orig_h), b[3]))
+                if x2 <= x1 or y2 <= y1:
+                    continue
                 coco_preds.append(
                     {
                         "image_id": int(img_id),
@@ -228,6 +264,8 @@ def train_detr(
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
     set_seed(seed, deterministic=False)
+    # VOC2007 batches have variable padded (H, W) shapes; disable cuDNN autotuner overhead
+    torch.backends.cudnn.benchmark = False
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp_enabled, amp_dtype, need_scaler = get_amp_config(device, use_amp=use_amp)
 

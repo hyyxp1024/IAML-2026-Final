@@ -1,0 +1,57 @@
+{
+  "system_info": {
+    "os": "Linux-6.18.67+-x86_64-with-glibc2.39",
+    "python_version": "3.13.16",
+    "torch_version": "2.11.0+cu130",
+    "cuda_available": true,
+    "cuda_version": "13.0",
+    "cudnn_version": 92700,
+    "cpu_count": 4,
+    "gpu_name": "Tesla T4",
+    "gpu_total_memory_mb": 14911.69,
+    "gpu_compute_capability": "7.5",
+    "bf16_supported": true,
+    "bf16_native_supported": false
+  },
+  "model_id": "facebook/sam-vit-base",
+  "amp_dtype": "torch.float16",
+  "eval_size": 256,
+  "num_val_images": 500,
+  "uses_all_noncrowd_seg_persons": true,
+  "examples_npz": "outputs/task4/seg/sam_examples.npz",
+  "prompt_modes": {
+    "single_point": {
+      "mIoU": 67.595,
+      "person_IoU": 45.382,
+      "bg_IoU": 89.807,
+      "dice": 62.431,
+      "boundary_f1": 50.043,
+      "num_images": 500,
+      "encoder_ms_per_img": 156.47,
+      "decoder_ms_per_img": 71.94,
+      "inference_ms_per_img": 228.4
+    },
+    "pos_neg_points": {
+      "mIoU": 82.68,
+      "person_IoU": 71.132,
+      "bg_IoU": 94.228,
+      "dice": 83.131,
+      "boundary_f1": 70.25,
+      "num_images": 500,
+      "encoder_ms_per_img": 156.47,
+      "decoder_ms_per_img": 76.04,
+      "inference_ms_per_img": 232.51
+    },
+    "bounding_box": {
+      "mIoU": 90.192,
+      "person_IoU": 83.8,
+      "bg_IoU": 96.584,
+      "dice": 91.186,
+      "boundary_f1": 86.491,
+      "num_images": 500,
+      "encoder_ms_per_img": 156.47,
+      "decoder_ms_per_img": 63.47,
+      "inference_ms_per_img": 219.94
+    }
+  }
+}

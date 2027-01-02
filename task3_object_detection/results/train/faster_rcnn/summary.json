@@ -1,0 +1,30 @@
+{
+  "model": "faster_rcnn",
+  "display_name": "Faster R-CNN (ResNet50-FPN-v2)",
+  "epochs": 12,
+  "best_epoch": 12,
+  "best_val_mAP_50_95": 62.096,
+  "seed": 42,
+  "model_selection_protocol": "val_split_best_checkpoint_single_test_eval",
+  "final_train_loss": 0.06109,
+  "total_train_time_sec": 12533.16,
+  "peak_train_vram_mb": 8407.54,
+  "num_test_predictions": 70574,
+  "checkpoint": "outputs/task3/checkpoints/faster_rcnn/best.pt",
+  "coco_predictions": "outputs/task3/predictions/faster_rcnn_test_coco.json",
+  "raw_predictions": "outputs/task3/predictions/faster_rcnn_test_raw.json",
+  "system_info": {
+    "os": "Linux-6.18.67+-x86_64-with-glibc2.39",
+    "python_version": "3.13.16",
+    "torch_version": "2.11.0+cu130",
+    "cuda_available": true,
+    "cuda_version": "13.0",
+    "cudnn_version": 92700,
+    "cpu_count": 4,
+    "gpu_name": "Tesla T4",
+    "gpu_total_memory_mb": 14911.69,
+    "gpu_compute_capability": "7.5",
+    "bf16_supported": true,
+    "bf16_native_supported": false
+  }
+}

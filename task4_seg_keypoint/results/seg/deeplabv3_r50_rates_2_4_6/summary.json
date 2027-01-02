@@ -1,0 +1,28 @@
+{
+  "run_name": "deeplabv3_r50_rates_2_4_6",
+  "arch": "deeplabv3_r50",
+  "display_name": "DeepLabV3-R50 (rates=(2, 4, 6))",
+  "family": "cnn",
+  "atrous_rates": [
+    2,
+    4,
+    6
+  ],
+  "params_total": 39633986,
+  "epochs": 20,
+  "img_size": 256,
+  "total_train_time_sec": 1007.84,
+  "metrics": {
+    "mIoU": 87.769,
+    "person_IoU": 79.961,
+    "bg_IoU": 95.577,
+    "dice": 88.865,
+    "boundary_f1": 71.421,
+    "num_images": 500,
+    "batched_ms_per_img": 5.443,
+    "inference_ms_per_img": 11.913,
+    "bs1_inference_ms_per_img": 11.913
+  },
+  "densecrf_metrics": null,
+  "checkpoint": "outputs/task4/checkpoints/seg/deeplabv3_r50_rates_2_4_6/best.pt"
+}
